@@ -40719,6 +40719,63 @@ class ChaoxingAPI:
             ),
         }
 
+    def verify_homework_publication(
+        self,
+        course: dict[str, Any],
+        classes: list[dict[str, Any]],
+        title_query: str,
+        *,
+        notice_title: str = "",
+    ) -> dict[str, Any]:
+        title_query = title_query.strip()
+        if not title_query:
+            raise ChaoxingAPIError("homework title query is required")
+        results: list[dict[str, Any]] = []
+        for clazz in classes:
+            entry: dict[str, Any] = {
+                "clazz_id": clazz["clazz_id"],
+                "clazz_name": clazz["clazz_name"],
+            }
+            listing = self.list_homeworks(course, clazz)
+            matches = [
+                item
+                for item in listing["homeworks"]
+                if title_query in str(item.get("title") or "")
+            ]
+            entry["homework_found"] = bool(matches)
+            if matches:
+                item = matches[0]
+                entry["homework"] = {
+                    key: item.get(key)
+                    for key in ("title", "work_id", "answer_time")
+                    if key in item
+                }
+            if notice_title:
+                # Match locally: the notice list's server-side search is
+                # unreliable (verified 2026-11-28: a notice present in the
+                # unfiltered list was missed by a title search for one class).
+                notices = self.list_notices(course, clazz)
+                entry["notice_found"] = any(
+                    notice_title in str(item.get("title") or "")
+                    for item in notices["notices"]
+                )
+            results.append(entry)
+        return {
+            "course_id": course["course_id"],
+            "course_name": course["course_name"],
+            "title_query": title_query,
+            "notice_title": notice_title or None,
+            "all_homework_found": all(
+                entry["homework_found"] for entry in results
+            ),
+            "classes": results,
+            "verification": (
+                "single invocation; each class's homework list read once "
+                "(notice list too when a notice title was given), instead of "
+                "one full list flow per class per check"
+            ),
+        }
+
     def list_homework_library(
         self,
         course: dict[str, Any],
@@ -43134,66 +43191,56 @@ class ChaoxingAPI:
             if resolved["clazz_id"] not in {item["clazz_id"] for item in recipients}:
                 recipients.append(resolved)
         recipient_ids = [item["clazz_id"] for item in recipients]
-        editor = self._notice_editor_context(course, clazz)
-        try:
-            response = editor["session"].post(
-                "https://notice.chaoxing.com/pc/course/notice/addNotice",
-                data={
-                    "uuid": editor["uuid"],
-                    "courseId": course["course_id"],
-                    "noticeTarget": json.dumps(
-                        [{"classId": clazz_id} for clazz_id in recipient_ids]
+        # The direct addNotice endpoint rejects every hand-built payload
+        # with "存在非法图片" (verified live on 2026-11-28 against the empty
+        # test class with several payload variants: plain/HTML content,
+        # isRtf on/off, puids empty/filled), while the draft endpoint
+        # accepts the same content and the server delivers its scheduled
+        # sends. Route sends through that working channel: save the notice
+        # as a draft scheduled about two minutes out, then read the notice
+        # list back until the server has delivered it.
+        send_at_ms = int(datetime.now(UTC).timestamp() * 1000) + 130_000
+        self.save_notice_draft(
+            course,
+            clazz,
+            title,
+            content,
+            recipient_classes=recipient_ids,
+            scheduled_send_time=send_at_ms,
+            allow_comments=allow_comments,
+            show_comments=show_comments,
+            hide_read_status=hide_read_status,
+        )
+        deadline = monotonic() + 300
+        last_error: Exception | None = None
+        while monotonic() < deadline:
+            sleep(15)
+            try:
+                after = self.list_notices(course, recipients[0])
+                published = resolve_notice(after["notices"], title)
+            except ChaoxingAPIError as exc:
+                last_error = exc
+                continue
+            if published["title"] == title and published["content"] == content:
+                return {
+                    "course_id": course["course_id"],
+                    "course_name": course["course_name"],
+                    "recipient_classes": [
+                        {"clazz_id": item["clazz_id"], "clazz_name": item["clazz_name"]}
+                        for item in recipients
+                    ],
+                    "notice": published,
+                    "verification": (
+                        "the platform rejects the direct notice endpoint; this notice "
+                        "was sent through the draft channel scheduled about two "
+                        "minutes out and read back from the refreshed notice list"
                     ),
-                    "title": title,
-                    "content": content,
-                    "puids": "",
-                    "clazzs": ",".join(recipient_ids),
-                    "tocc": "",
-                    "attr_file": "[]",
-                    "imgs": "[]",
-                    "isRtf": 1,
-                    "rtf_content": self._notice_rtf(content),
-                    "pcode": "",
-                    "receiveUnreadReminds": "{}",
-                    "sendUnreadReminds": "{}",
-                    "allow_comments": "0" if allow_comments else "1",
-                    "showRead": "2" if hide_read_status else "0",
-                    "showComments": "1" if show_comments else "0",
-                },
-                timeout=self.timeout,
-                headers={
-                    "Referer": editor["editor_url"],
-                    "X-Requested-With": "XMLHttpRequest",
-                },
-            )
-            response.raise_for_status()
-        except requests.RequestException as exc:
-            raise ChaoxingAPIError(f"notice send request failed: {exc}") from exc
-        try:
-            payload = json.loads(self._decode(response))
-        except json.JSONDecodeError as exc:
-            raise ChaoxingAPIError("notice send response was not JSON") from exc
-        if not isinstance(payload, dict) or payload.get("status") is not True:
-            message = payload.get("msg") if isinstance(payload, dict) else ""
-            raise ChaoxingAPIError(str(message or "notice send was not acknowledged"))
-        message = payload.get("msg")
-        message = message if isinstance(message, dict) else {}
-        notice_id = str(message.get("idCode") or "")
-        notice_uuid = str(message.get("uuid") or "")
-        after = self.list_notices(course, recipients[0], search=title)
-        published = resolve_notice(after["notices"], notice_id or notice_uuid or title)
-        if published["title"] != title or published["content"] != content:
-            raise ChaoxingAPIError("notice was acknowledged, but refreshed content does not match")
-        return {
-            "course_id": course["course_id"],
-            "course_name": course["course_name"],
-            "recipient_classes": [
-                {"clazz_id": item["clazz_id"], "clazz_name": item["clazz_name"]}
-                for item in recipients
-            ],
-            "notice": published,
-            "verification": "new notice ID, title, and content matched a refreshed notice list",
-        }
+                }
+        raise ChaoxingAPIError(
+            "notice was scheduled through the draft channel but did not appear "
+            "in the notice list within five minutes; the scheduled draft may "
+            f"still be delivered by the server (last read error: {last_error})"
+        )
 
     def edit_notice(
         self,

@@ -3657,6 +3657,29 @@ class ActionRuntime:
                 self._required(parameters, "homework"),
                 questions,
             )
+        if action == "homework.publish.verify":
+            api = self._api()
+            course = api.get_course(self._required(parameters, "course"))
+            selectors = (
+                self._string_list(parameters["classes"], "classes")
+                if "classes" in parameters
+                else []
+            )
+            if not selectors:
+                raise ActionRuntimeError("classes must be a non-empty list")
+            classes = []
+            for selector in selectors:
+                resolved = resolve_class(course, selector)
+                if resolved["clazz_id"] not in {
+                    item["clazz_id"] for item in classes
+                }:
+                    classes.append(resolved)
+            return api.verify_homework_publication(
+                course,
+                classes,
+                self._required(parameters, "homework"),
+                notice_title=str(parameters.get("notice") or ""),
+            )
         if action == "homework.question.update":
             api = self._api()
             course = api.get_course(self._required(parameters, "course"))

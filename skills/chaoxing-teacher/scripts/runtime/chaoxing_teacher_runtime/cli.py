@@ -3524,6 +3524,16 @@ def build_parser() -> argparse.ArgumentParser:
     homework_questions_add_batch.add_argument("--class", dest="clazz")
     homework_questions_add_batch.add_argument("--file", required=True)
 
+    homework_publish_verify = sub.add_parser(
+        "homework-publish-verify",
+        help="verify a published homework (and optionally a notice) across classes in one call",
+    )
+    homework_publish_verify.add_argument("course")
+    homework_publish_verify.add_argument("homework")
+    homework_publish_verify.add_argument("--class", dest="clazz")
+    homework_publish_verify.add_argument("--target-class", dest="target_classes", action="append", required=True)
+    homework_publish_verify.add_argument("--notice")
+
     homework_question_update = sub.add_parser(
         "homework-question-update", help="update selected fields of one homework question"
     )
@@ -8171,6 +8181,17 @@ async def _run_action(args: argparse.Namespace, runtime: ActionRuntime) -> dict[
         if args.clazz:
             params["clazz"] = args.clazz
         return await runtime.execute("homework.questions.add_batch", params)
+    if args.command == "homework-publish-verify":
+        params = {
+            "course": args.course,
+            "homework": args.homework,
+            "classes": args.target_classes,
+        }
+        if args.clazz:
+            params["clazz"] = args.clazz
+        if args.notice:
+            params["notice"] = args.notice
+        return await runtime.execute("homework.publish.verify", params)
     if args.command == "homework-question-update":
         params = {
             "course": args.course,

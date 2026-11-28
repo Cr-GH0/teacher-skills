@@ -4995,6 +4995,16 @@ IMPLEMENTED_ACTIONS: tuple[ActionSpec, ...] = (
         aliases=("批量新增作业题目", "整卷导入作业", "作业批量加题"),
     ),
     ActionSpec(
+        "homework.publish.verify",
+        "批量核对作业发布",
+        "homework",
+        ActionRisk.READ,
+        CapabilityState.IMPLEMENTED,
+        "http_api",
+        description="在一次调用内逐班核对一份作业是否已发布到位，可同时核对一条通知；代替逐班逐次调用列表接口做发布后验证。",
+        aliases=("核对作业发布", "批量验证发布", "发布后核对"),
+    ),
+    ActionSpec(
         "homework.question.update",
         "修改作业题目",
         "homework",
