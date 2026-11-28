@@ -1,0 +1,16 @@
+# 账号运行时数据：永不入库（沿用 chaoxing-agent 的项目规则）
+*cookies*.json
+*session*.json
+*confirmations*.json
+*state*.json
+.env
+.env.*
+
+# Python 构建产物
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# 下载的学生作答、成绩文件等业务数据
+downloads/
+exports/
