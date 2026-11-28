@@ -1,0 +1,3 @@
+interface:
+  display_name: "吉林外国语大学教务系统"
+  short_description: "通过无浏览器命令行设置成绩比例、下载原版课表和点名册，并办理教师教务业务"
