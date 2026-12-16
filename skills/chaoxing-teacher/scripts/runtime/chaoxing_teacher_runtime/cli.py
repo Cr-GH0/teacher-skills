@@ -3710,6 +3710,8 @@ def build_parser() -> argparse.ArgumentParser:
     notice_send.add_argument("course")
     notice_send.add_argument("title")
     notice_send.add_argument("content")
+    notice_send.add_argument("--attachment-file", dest="attachment_files", action="append",
+                             help="local course notice attachment (repeatable)")
     notice_send.add_argument("--class", dest="clazz")
     notice_send.add_argument("--recipient-class", dest="recipient_classes", action="append")
     notice_send.add_argument("--disable-comments", action="store_true")
@@ -8380,6 +8382,8 @@ async def _run_action(args: argparse.Namespace, runtime: ActionRuntime) -> dict[
             params["clazz"] = args.clazz
         if args.recipient_classes is not None:
             params["recipient_classes"] = args.recipient_classes
+        if args.attachment_files:
+            params["attachment_files"] = args.attachment_files
         return await runtime.execute(
             "notices.send",
             params,

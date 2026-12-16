@@ -19,6 +19,7 @@ from uuid import uuid4
 import requests
 
 from ._aes import encrypt_cbc
+from .notice_files import NoticeFileError, upload_attachments, verify_files
 
 AUTH_CHECK_URL = "https://i.chaoxing.com/"
 LOGIN_PAGE_URL = "https://passport2.chaoxing.com/login"
@@ -1818,9 +1819,7 @@ def parse_notice_payload(payload: dict[str, Any]) -> tuple[list[dict[str, Any]],
                 "is_top": bool(raw.get("top")),
                 "send_tag": raw.get("sendTag"),
                 "source_url": str(raw.get("sourceUrl") or ""),
-                "attachments": raw.get("attachment")
-                if isinstance(raw.get("attachment"), list)
-                else [],
+                "attachments": _json_list(raw.get("attachment")),
                 "images": raw.get("img_data") if isinstance(raw.get("img_data"), list) else [],
                 "allow_comments": raw.get("allow_comments"),
                 "show_comments": raw.get("showComments"),
@@ -42946,6 +42945,7 @@ class ChaoxingAPI:
         content: str,
         *,
         recipient_classes: list[str] | None = None,
+        expected_files: list[dict[str, Any]] | None = None,
         draft_query: str = "",
         scheduled_send_time: Any = None,
         clear_schedule: bool = False,
@@ -43005,6 +43005,17 @@ class ChaoxingAPI:
             for item in recipients
         ]
         attachments = before.get("attachments", []) if before else []
+        if expected_files:
+            if before:
+                if (before["draft_id"] != draft_query or before.get("send_time")
+                        or before["title"] != title or before["content"] != content
+                        or before.get("images") or before.get("notice_id")):
+                    raise NoticeFileError("草稿已变更，已停止发送")
+                verify_files(before, expected_files, recipient_ids)
+            else:
+                if send_time:
+                    raise NoticeFileError("附件首次保存必须是未定时草稿")
+                attachments = expected_files
         images = before.get("images", []) if before else []
         notice_uuid = str(before.get("notice_uuid") or "") if before else ""
         payload = {
@@ -43082,6 +43093,12 @@ class ChaoxingAPI:
             raise ChaoxingAPIError(
                 "notice draft was acknowledged, but refreshed title or content differs"
             )
+        if expected_files:
+            if (not after["draft_id"] or (returned_id and after["draft_id"] != returned_id)
+                    or (before and after["draft_id"] != draft_query)
+                    or after.get("images") or after.get("notice_id")):
+                raise NoticeFileError("无法确认本次附件草稿的身份或内容")
+            verify_files(after, expected_files, recipient_ids)
         expected_send_time = int(send_time) if send_time != "" else None
         if after.get("send_time") != expected_send_time:
             if clear_schedule and before and before.get("send_time") and after.get("send_time"):
@@ -43174,6 +43191,7 @@ class ChaoxingAPI:
         content: str,
         *,
         recipient_classes: list[str] | None = None,
+        attachment_manifest: list[dict[str, Any]] | None = None,
         allow_comments: bool = True,
         show_comments: bool = False,
         hide_read_status: bool = False,
@@ -43191,6 +43209,14 @@ class ChaoxingAPI:
             if resolved["clazz_id"] not in {item["clazz_id"] for item in recipients}:
                 recipients.append(resolved)
         recipient_ids = [item["clazz_id"] for item in recipients]
+        if attachment_manifest is not None:
+            if not attachment_manifest:
+                raise ChaoxingAPIError("通知附件列表不能为空")
+            return self._send_file_notice(
+                course, clazz, recipients, title, content, attachment_manifest,
+                allow_comments=allow_comments, show_comments=show_comments,
+                hide_read_status=hide_read_status,
+            )
         # The direct addNotice endpoint rejects every hand-built payload
         # with "存在非法图片" (verified live on 2026-11-28 against the empty
         # test class with several payload variants: plain/HTML content,
@@ -43240,6 +43266,71 @@ class ChaoxingAPI:
             "notice was scheduled through the draft channel but did not appear "
             "in the notice list within five minutes; the scheduled draft may "
             f"still be delivered by the server (last read error: {last_error})"
+        )
+
+    def _send_file_notice(self, course, clazz, recipients, title, content, manifest, **options):
+        ids = [r["clazz_id"] for r in recipients]
+        old = {}
+        for recipient in recipients:
+            notices = self.list_notices(course, recipient, search=title)["notices"]
+            old[recipient["clazz_id"]] = {n["notice_id"] for n in notices}
+        prior = self.list_notice_drafts(course, search=title)["drafts"]
+        if any(d["title"] == title for d in prior):
+            raise ChaoxingAPIError("已有同名草稿，请先核对其附件及发送状态，避免重复通知")
+        try:
+            files = upload_attachments(self, course, clazz, manifest)
+            draft = self.save_notice_draft(
+                course, clazz, title, content, recipient_classes=ids, expected_files=files, **options
+            )["draft"]
+        except (OSError, NoticeFileError, ChaoxingAPIError) as exc:
+            raise ChaoxingAPIError(f"未安排发送，已上传文件或草稿可能保留：{exc}") from exc
+
+        draft_id = draft["draft_id"]
+        try:
+            self.save_notice_draft(
+                course, clazz, title, content, recipient_classes=ids, draft_query=draft_id,
+                expected_files=files, scheduled_send_time=int(datetime.now(UTC).timestamp()*1000)+130_000,
+                **options,
+            )
+        except (NoticeFileError, ChaoxingAPIError) as exc:
+            raise ChaoxingAPIError(
+                f"草稿 {draft_id} 的定时发送未核实，可能已安排，请先检查，勿重复发送：{exc}"
+            ) from exc
+
+        verified = {}
+        deadline = monotonic() + 300
+        while monotonic() < deadline:
+            sleep(15)
+            for recipient in recipients:
+                key = recipient["clazz_id"]
+                if key in verified:
+                    continue
+                try:
+                    listing = self.list_notices(course, recipient, search=title)
+                    matches = [
+                        n for n in listing["notices"] if n["notice_id"] not in old[key]
+                        and n["title"] == title and n["content"] == content
+                    ]
+                    if len(matches) != 1:
+                        continue
+                    verify_files(matches[0], files)
+                except (ChaoxingAPIError, NoticeFileError):
+                    continue
+                verified[key] = matches[0]
+            if len(verified) == len(recipients):
+                return {
+                    "course_id": course["course_id"], "course_name": course["course_name"],
+                    "recipient_classes": [
+                        {"clazz_id": r["clazz_id"], "clazz_name": r["clazz_name"]}
+                        for r in recipients
+                    ],
+                    "notice": verified[ids[0]],
+                    "verified_notice_ids": {k: n["notice_id"] for k, n in verified.items()},
+                    "verification": "各收件班级均已回读新通知，标题、正文、附件名称、大小和文件标识一致",
+                }
+        missing = [r["clazz_name"] for r in recipients if r["clazz_id"] not in verified]
+        raise ChaoxingAPIError(
+            f"草稿 {draft_id} 已定时，以下班级未核实通知或附件：{missing}。请检查后再决定是否重发"
         )
 
     def edit_notice(

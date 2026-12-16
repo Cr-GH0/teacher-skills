@@ -5235,7 +5235,7 @@ IMPLEMENTED_ACTIONS: tuple[ActionSpec, ...] = (
         ActionRisk.PUBLISH,
         CapabilityState.IMPLEMENTED,
         "http_api",
-        description="向一个或多个课程班级发送纯文本富文本通知；发送前必须确认并在发送后核验。",
+        description="向一个或多个课程班级发送通知，可通过 attachment_files 附带本地 PDF 等文件。确认后上传，先核对草稿，再定时发送并逐班核验附件。",
         aliases=("发送通知", "发布通知", "新建通知"),
     ),
     ActionSpec(

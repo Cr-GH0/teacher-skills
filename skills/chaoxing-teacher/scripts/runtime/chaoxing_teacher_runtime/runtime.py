@@ -13,6 +13,7 @@ from .approval import ConfirmationError, ConfirmationGate
 from .capabilities import ACTION_BY_NAME, capability_report
 from .config import Settings
 from .models import CapabilityState
+from .notice_files import file_manifest
 
 
 class ActionRuntimeError(RuntimeError):
@@ -77,6 +78,18 @@ class ActionRuntime:
                 "live_verified": spec.live_verified,
                 "message": spec.description,
             }
+        if action == "notices.send":
+            if any(k in parameters for k in ("_notice_files", "attachments", "attachment",
+                                             "attachment_file", "files", "file", "attr_file")):
+                raise ActionRuntimeError("请使用 attachment_files 指定本地附件路径列表")
+            if "attachment_files" in parameters:
+                if not (parameters.get("recipient_classes") or parameters.get("clazz")
+                        or parameters.get("class")):
+                    raise ActionRuntimeError("附带文件的课程通知必须明确指定收件班级")
+                try:
+                    parameters["_notice_files"] = file_manifest(parameters["attachment_files"])
+                except (OSError, ValueError, RuntimeError) as exc:
+                    raise ActionRuntimeError(str(exc)) from exc
         if spec.risk.requires_confirmation:
             summary = self._confirmation_summary(action, parameters)
             if not spec.live_verified:
@@ -3933,6 +3946,8 @@ class ActionRuntime:
                 clazz,
                 self._required(parameters, "title"),
                 self._required(parameters, "content"),
+                **({"attachment_manifest": parameters["_notice_files"]}
+                   if "_notice_files" in parameters else {}),
                 recipient_classes=recipient_classes,
                 allow_comments=self._boolean(
                     parameters.get("allow_comments", True), "allow_comments"
@@ -6127,11 +6142,19 @@ class ActionRuntime:
             )
         if action == "notices.send":
             recipients = (
-                parameters.get("recipient_classes") or parameters.get("clazz") or ("当前班级")
+                parameters.get("recipient_classes") or parameters.get("clazz")
+                or parameters.get("class") or "当前班级"
             )
+            files = parameters.get("_notice_files", [])
+            detail = ""
+            if files:
+                detail = "\n附件将上传至云盘并随通知发送，未发送时也可能留在云盘：" + "".join(
+                    f"\n{f['path']}（{f['size']} 字节，SHA-256 {f['sha256']}）" for f in files
+                )
             return (
                 f"向课程 {parameters.get('course')} 的 {recipients} 发送通知"
                 f"《{parameters.get('title')}》：{parameters.get('content')}"
+                f"{detail}"
             )
         if action == "notices.schedule":
             recipients = (

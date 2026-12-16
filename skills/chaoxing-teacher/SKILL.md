@@ -40,6 +40,12 @@ allowed-tools: PowerShell(*chaoxing-teacher*scripts*run.ps1*)
 - `homework.score.set` 设置的是整份作业总分（客观题自动分 + 主观题分），提交前先用 `objective_score` 算好总分。
 - `homework.feedback.pdf.return` 参数：`course`、`clazz`、`homework`、`submission`、`student_name`、`score`、`file`（PDF 路径，文件名须含学生姓名和班级名）、`sha256`（PDF 的 SHA-256）、`answer_sha256`（当前学生作答文本——各题 `student_answers[].text` 以空格连接并去首尾空白——的 SHA-256）。
 
+## 课程通知附件
+
+- 发送带文件的课程通知时，选择 `notices.send`。在 `parameters` 中提供 `course`、`clazz`、`recipient_classes`、`title`、`content` 和 `attachment_files`。最后一项为本地文件绝对路径数组，单个 PDF 也使用数组。按教师指定范围核对所有收件班级。
+- 展示本次发送确认，核对文件名、大小及收件班级。确认前不上传。确认后文件可能留在个人云盘。附件校验失败不得改发纯文字或另行公开课程资料。
+- 技能先保存未定时草稿，核对附件与班级后再安排发送。若结果不确定，先检查草稿和各班通知，禁止自动重发。逐班回读通知及附件不代表学生已读或下载成功。此功能尚待真实账号验证。
+
 ## 范围边界
 
 只处理教师端课程、班级、教学对象、教学资源、评价与教师相关个人空间。不得执行或变相路由到“我学的课”、学生作答、学生考试、自测、学生错题、学生学习记录等学生端能力；脚本也会拒绝这些入口。
