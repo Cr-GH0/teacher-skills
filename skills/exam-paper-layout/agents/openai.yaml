@@ -1,0 +1,7 @@
+interface:
+  display_name: "试卷排版与打印"
+  short_description: "各课程试卷、题签和答案的排版、逐页核查与单双面打印编排"
+  default_prompt: "请用 $exam-paper-layout 按学校模板排好本次考试材料，核对卷别与页码并导出打印版。"
+
+policy:
+  allow_implicit_invocation: true
