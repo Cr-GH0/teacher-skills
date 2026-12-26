@@ -23,7 +23,7 @@ $jwgl = 'C:/Users/<你的用户名>/.codex/skills/jisu-jwgl/scripts/jwgl.ps1'
 - `-Course` 支持完整课程代码和按课程名搜索。 `-Class` 支持完整教学班名称，或唯一匹配的完整行政班组成。合班优先传入查询结果中的 `teachingClass`。
 - `roster` 保存含学号、姓名和班级的 UTF-8 CSV。人数须与系统统计吻合，学号须唯一。需要在 Excel 中保留前导零时，将学号列按文本导入。
 - `grade-status` 查询录入状态。 `grade-check` 检查正常教学班的前置条件和模板入口。 `grade-template` 下载原始 XLSX。
-- `grade-enter` 在本地生成成绩草稿。`grade-save` 和 `grade-submit` 默认从教务系统读取并预览，分别加 `-Apply` 才执行保存或正式提交。保存可按人、按分项处理，常规保存只填空白，预览列出填空、更正和冲突。教师指定更正时可用含原成绩的草稿配合 `grade-save -CorrectExisting`，预览列出全部分数冲突。默认逐批复核。同班只有一个录入端时，批量保存或更正可用 `-SingleWriter`，每 5 批共用一次成绩册读取。存在其他录入端或情况不明时沿用逐批复核。正式提交始终逐批复核。输入格式、适用范围和授权规则见[成绩操作](references/grades.md)。
+- `grade-enter` 在本地生成成绩草稿。`grade-save` 和 `grade-submit` 默认从教务系统读取并预览，分别加 `-Apply` 才执行保存或正式提交。保存可按人、按分项处理，常规保存只填空白，预览列出填空、更正和冲突。教师指定更正时可用含原成绩的草稿配合 `grade-save -CorrectExisting`，预览列出全部分数冲突。保存和更正默认启用单人加速，每组最多 5 批共用一次成绩册读取。需要逐批复核时可传 `-SingleWriter:$false`。正式提交始终逐批复核。输入格式、适用范围和授权规则见[成绩操作](references/grades.md)。
 - 下载或生成草稿默认创建新文件，明确需要替换目标文件时传 `-Overwrite`。教学项目有归档约定时按项目约定放置。
 
 ## 其他教师业务

@@ -245,7 +245,9 @@ function Invoke-JwglGradeWrite {
         }
     }
     # Group only the reads. The school still controls the size of each write.
-    $batchesPerRead = if ($SingleWriter -and !$Submit) { 5 } else { 1 }
+    # Saves default to one writer. Explicit -SingleWriter:$false restores per-batch reads.
+    $strict = $Submit -or ($PSBoundParameters.ContainsKey('SingleWriter') -and !$SingleWriter)
+    $batchesPerRead = if ($strict) { 1 } else { 5 }
     $plannedWrites = if ($conflicts.Count) { 0 } else { [int][Math]::Ceiling($rows.Count / $schema.BatchSize) }
     $summary = [ordered]@{ operation=$mode; teachingClass=$Draft.teachingClass; students=$plan.Count
         components=@($schema.Components.Name); studentsToWrite=$rows.Count

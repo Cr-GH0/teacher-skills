@@ -80,7 +80,7 @@ function Get-JwglJson($Path, $Form, $Referer) {
     if ($Form.sftj) { '提交成功' } else { '保存成功' }
 }
 function Invoke-Fixture([switch]$Apply, [switch]$Submit, [switch]$CorrectExisting, [switch]$SingleWriter) {
-    Invoke-JwglGradeWrite $script:context $script:draft 'user' -Apply:$Apply -Submit:$Submit -CorrectExisting:$CorrectExisting -SingleWriter:$SingleWriter
+    Invoke-JwglGradeWrite $script:context $script:draft 'user' @PSBoundParameters
 }
 
 New-Fixture 5
@@ -116,7 +116,7 @@ Assert-Grade ($requests[1]['list[0].xh_id'] -ceq 'ID3') 'correct remaining stude
 New-Fixture 3
 $script:failBefore=2
 Assert-Throws { Invoke-Fixture -Apply } '未能完整核实'
-Assert-Grade ($requests.Count -eq 2 -and $reads -eq 3) 'no blind retry'
+Assert-Grade ($requests.Count -eq 2 -and $reads -eq 2) 'grouped save reconciles without retry'
 
 New-Fixture 1
 $tmpDir = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString())
@@ -183,7 +183,7 @@ Assert-Throws { Invoke-Fixture -CorrectExisting -Apply } '冲突'
 Assert-Grade ($requests.Count -eq 0) 'corrections must not fill unrelated blanks'
 $students[1].fxcjList[0].xmcj='91'
 $script:changeAfter=1
-Assert-Throws { Invoke-Fixture -CorrectExisting -Apply } '第 2 批'
+Assert-Throws { Invoke-Fixture -CorrectExisting -Apply -SingleWriter:$false } '第 2 批'
 Assert-Grade ($requests.Count -eq 1 -and $students[2].fxcjList[1].xmcj -eq '35') 'concurrent correction preserved'
 $script:changeAfter = 0
 foreach ($student in $students) {
@@ -207,7 +207,7 @@ foreach ($mode in 'save','submit') {
         $script:requests.Clear()
     }
     $script:changeAfter = 1
-    Assert-Throws { Invoke-Fixture -Submit:($mode -eq 'submit') -Apply } '第 2 批'
+    Assert-Throws { Invoke-Fixture -Submit:($mode -eq 'submit') -Apply -SingleWriter:$false } '第 2 批'
     Assert-Grade ($requests.Count -eq 1 -and $students[-1].fxcjList[1].xmcj -ceq '35') "concurrent $mode"
     New-Fixture 1
     if ($mode -eq 'submit') {
@@ -220,7 +220,7 @@ foreach ($mode in 'save','submit') {
 New-Fixture 3
 $script:changeAfter = 1
 $script:changeTo = '0'
-$result = Invoke-Fixture -Apply
+$result = Invoke-Fixture -Apply -SingleWriter:$false
 Assert-Grade ($requests.Count -eq 1 -and $result.studentsWritten -eq 2 -and $result.alreadyMatched -eq 1) 'concurrent fill already at goal'
 
 New-Fixture 2
@@ -258,7 +258,7 @@ foreach ($entry in $draft.entries) {
 }
 $script:changeAfter = 1
 $script:changeTo = '0'
-$result = Invoke-Fixture -CorrectExisting -Apply
+$result = Invoke-Fixture -CorrectExisting -Apply -SingleWriter:$false
 Assert-Grade ($result.studentsWritten -eq 3 -and $result.alreadyMatched -eq 1 -and $requests[1]['list[0].xh_id'] -eq 'ID3' -and !$requests[1].ContainsKey('list[1].xh_id')) 'skip concurrently corrected row'
 
 New-Fixture 2
@@ -312,7 +312,9 @@ Assert-Throws { Invoke-Fixture -Apply } '未能核实' # changed an initially ma
         } else { throw "Unexpected endpoint $Path" }
         return @{StatusCode=200;Content=$json}
     }
-    foreach ($fast in $false,$true) {
+    foreach ($policy in 'default','strict','explicit') {
+        $options = @{}
+        if ($policy -ne 'default') { $options.SingleWriter = ($policy -eq 'explicit') }
         New-Fixture 101
         $draft.version = 2
         foreach ($row in $students) {
@@ -325,24 +327,37 @@ Assert-Throws { Invoke-Fixture -Apply } '未能核实' # changed an initially ma
                 $entry | Add-Member -NotePropertyName expectedScore -NotePropertyValue '10'
             }
         }
-        $expectedReads = if ($fast) {12} else {52}
-        $preview = Invoke-Fixture -CorrectExisting -SingleWriter:$fast
+        $expectedReads = if ($policy -eq 'strict') {52} else {12}
+        $preview = Invoke-Fixture -CorrectExisting @options
         Assert-Grade ($preview.plannedRosterReads -eq $expectedReads -and $preview.plannedWriteRequests -eq 51) 'request estimate'
         Assert-Grade ($preview.rosterReads -eq 1 -and $reads -eq 1 -and !$requests.Count) 'preview has no writes'
         $script:reads=0
-        $result = Invoke-Fixture -Apply -CorrectExisting -SingleWriter:$fast
+        $result = Invoke-Fixture -Apply -CorrectExisting @options
         Assert-Grade ($result.rosterReads -eq $reads -and $reads -eq $expectedReads) 'observed roster requests'
         Assert-Grade ($result.writeRequests -eq 51 -and $requests.Count -eq 51 -and $result.studentsWritten -eq 101) 'same write count and total'
         Assert-Grade (($requests.submitTime -join ',') -eq ((1..51) -join ',')) 'sequential real batch numbers'
         Assert-Grade ($students.Where({$_.fxcjList[1].xmcj -ne '0' -or $_.zpcj -ne '46'}).Count -eq 0) 'all scores match'
-        $again = Invoke-Fixture -Apply -CorrectExisting -SingleWriter:$fast
+        $again = Invoke-Fixture -Apply -CorrectExisting @options
         Assert-Grade ($again.result -eq 'already-saved' -and $again.plannedRosterReads -eq 1 -and $again.writeRequests -eq 0 -and $requests.Count -eq 51) 'single no-op read'
     }
 }
 
+New-Fixture 101
+$preview = Invoke-Fixture
+Assert-Grade ($preview.batchesPerRead -eq 5 -and $preview.plannedRosterReads -eq 12) 'save preview groups by default'
+$script:reads = 0
+$result = Invoke-Fixture -Apply
+Assert-Grade ($result.batchesPerRead -eq 5 -and $reads -eq 12 -and $requests.Count -eq 51) 'default grouped save'
+$preview = Invoke-Fixture -Submit
+Assert-Grade ($preview.batchesPerRead -eq 1 -and $preview.plannedRosterReads -eq 52) 'submit preview stays strict'
+$script:reads = 0
+$script:requests.Clear()
+$result = Invoke-Fixture -Apply -Submit
+Assert-Grade ($result.result -eq 'submitted' -and $reads -eq 52 -and $requests.Count -eq 51) 'default strict submission'
+
 foreach ($n in 1,2,9,10,11,20,21) {
     New-Fixture $n
-    $result=Invoke-Fixture -Apply -SingleWriter
+    $result=Invoke-Fixture -Apply
     Assert-Grade ($reads -eq 1+[Math]::Ceiling($n/10) -and $requests.Count -eq [Math]::Ceiling($n/2)) "group boundary $n"
 }
 New-Fixture 14
