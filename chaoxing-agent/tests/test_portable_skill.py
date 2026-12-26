@@ -838,3 +838,35 @@ def test_semester_account_overrides_unrelated_active_session(tmp_path, monkeypat
     source.write_text("学习通\n账号：\n", encoding="utf-8")
     with pytest.raises(runner.RunnerError):
         runner._target_profile(data, None)
+
+
+def test_semester_missing_account_never_chooses_another_login(tmp_path, monkeypatch):
+    runner = _load_runner()
+    directory = tmp_path / "cr03-semester-test"
+    directory.mkdir()
+    monkeypatch.chdir(directory)
+    data = tmp_path / "state"
+    runner._activate_profile(data, runner._profile_id("other"), "other", "B")
+    with pytest.raises(runner.RunnerError):
+        runner._target_profile(data, None)
+    assert runner._target_profile(data, "other") == runner._profile_id("other")
+
+
+def test_session_mismatch_does_not_label_or_use_another_account(tmp_path):
+    runner = _load_runner()
+
+    class DifferentAccount:
+        async def execute(self, action, *args, **kwargs):
+            assert action == "session.check", "business operation must not run"
+            return {"status": "ok", "result": {"logged_in": True, "account_name": "B"}}
+
+    context = runner._load_runtime(tmp_path, runner._profile_id("first"))
+    context["settings"].cookie_file.parent.mkdir(parents=True, exist_ok=True)
+    context["settings"].cookie_file.write_text("{}", encoding="utf-8")
+    context.update(account={"account_name": "A"}, runtime=DifferentAccount())
+    action = {"action": "notices.send", "parameters": {}}
+    for result in (asyncio.run(runner._session(context)),
+                   asyncio.run(runner._execute_action(context, action))):
+        assert result["status"] == "login_required"
+        assert result["result"]["reason"] == "account_mismatch"
+        assert "account" not in result

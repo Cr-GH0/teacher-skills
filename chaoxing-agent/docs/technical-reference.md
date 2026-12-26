@@ -8,7 +8,7 @@ Chaoxing Agent 把学习通/超星教师端、学生端与个人空间的操作�
 
 ## 可直接安装的教师 Skill
 
-[skills/chaoxing-teacher](../../skills/chaoxing-teacher) 是不含宿主专用注册项的标准 Skill 目录。Windows 安装包已自带官方 Python 运行时；WorkBuddy、ZCode、Codex 或其他支持本地 Skill 的 Agent 宿主可载入同一份包，不需要另外注册服务、安装 Python、配置环境变量、指定 Cookie 文件或运行安装向导。
+[skills/chaoxing-teacher](../../skills/chaoxing-teacher) 包含标准技能文件和供 Codex、CodeBuddy 等宿主识别的插件注册及钩子文件。Windows 安装包已自带官方 Python 运行时；WorkBuddy、ZCode、Codex 或其他支持本地 Skill 的 Agent 宿主可载入同一份包，不需要另外注册服务、安装 Python、配置环境变量、指定 Cookie 文件或运行安装向导。
 
 教师通过自然语言直接说明目的。未登录时，Agent 使用已有的可用凭据，缺项时在对话中询问，登录后自动继续原请求。
 

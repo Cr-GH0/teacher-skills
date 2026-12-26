@@ -288,7 +288,12 @@ def _semester_account() -> str | None:
                                 return value.strip()
                             break
                 raise RunnerError("学期文件缺少学习通账号，请核实目标账号。")
-            if (root / ".git").exists():
+            if (root / ".git").exists() or root.name.startswith("cr03-semester-"):
+                rules = root / "AGENTS.md"
+                if root.name.startswith("cr03-semester-") or (
+                    rules.is_file() and source.name in rules.read_text(encoding="utf-8-sig")
+                ):
+                    raise RunnerError("学期账号文件缺失，请使用已指定的目标账号调用 --account。")
                 break
     return None
 
@@ -298,7 +303,8 @@ def _target_profile(data_dir: Path, account: str | None) -> str | None:
     if target is None:
         return _active_profile_id(data_dir)
     profile = _profile_id(target)
-    return profile if _profile_dir(data_dir, profile).is_dir() else None
+    saved = _account_metadata(data_dir, profile)
+    return profile if saved.get("profile_id") == profile else None
 
 
 def _active_profile_file(data_dir: Path) -> Path:
@@ -1094,6 +1100,25 @@ def _attach_account(result: dict[str, Any], context: dict[str, Any]) -> dict[str
     return rendered
 
 
+def _identity_conflict(
+    expected: dict[str, Any], result: dict[str, Any]
+) -> dict[str, Any] | None:
+    """A platform display name can reveal a stale session, not prove identity."""
+    live = result.get("result")
+    if not isinstance(live, dict) or not live.get("logged_in"):
+        return None
+    known = str(expected.get("account_name") or "").strip()
+    observed = str(live.get("account_name") or "").strip()
+    if not known or not observed or known == observed:
+        return None
+    return {
+        "status": "login_required",
+        "action": "session.check",
+        "result": {"logged_in": False, "reason": "account_mismatch"},
+        "next_prompt": "会话身份与目标不符，使用目标账号已有凭据重新登录并核实身份。",
+    }
+
+
 async def _login(context: dict[str, Any], payload: dict[str, Any]) -> dict[str, Any]:
     username = str(payload.get("username") or "")
     password = str(payload.get("password") or "")
@@ -1113,11 +1138,16 @@ async def _login(context: dict[str, Any], payload: dict[str, Any]) -> dict[str, 
             }
         session_result = await context["runtime"].execute("session.check")
         session_payload = session_result.get("result", {})
-        account_name = (
-            str(session_payload.get("account_name") or "").strip()
-            if isinstance(session_payload, dict)
-            else ""
-        )
+        if (session_result.get("status") != "ok" or not isinstance(session_payload, dict)
+                or session_payload.get("logged_in") is not True):
+            return {"status": "login_required", "session": session_result}
+        verified = login_result.get("result") or {}
+        conflict = _identity_conflict(verified, session_result)
+        if conflict:
+            return conflict
+        account_name = str(
+            session_payload.get("account_name") or verified.get("account_name") or ""
+        ).strip()
         _activate_profile(
             context["data_dir"],
             context["profile_id"],
@@ -1145,6 +1175,9 @@ async def _session(context: dict[str, Any]) -> dict[str, Any]:
             "next_prompt": "使用教师已提供的登录信息，只询问缺项，登录后继续原请求。",
         }
     result = await context["runtime"].execute("session.check")
+    conflict = _identity_conflict(context.get("account") or {}, result)
+    if conflict:
+        return conflict
     session_payload = result.get("result", {})
     if not isinstance(session_payload, dict) or session_payload.get("logged_in") is not True:
         return _attach_account(
@@ -1162,6 +1195,9 @@ async def _session(context: dict[str, Any]) -> dict[str, Any]:
 
 async def _login_requirement(context: dict[str, Any]) -> dict[str, Any] | None:
     result = await context["runtime"].execute("session.check")
+    conflict = _identity_conflict(context.get("account") or {}, result)
+    if conflict:
+        return conflict
     session_payload = result.get("result", {})
     if (
         result.get("status") == "ok"
