@@ -699,27 +699,15 @@ def test_common_teacher_intents_rank_the_expected_action_first(case) -> None:
     }
 
 
-@pytest.mark.parametrize(
-    "case",
-    [case for case in INTENT_CASES if "expected_gap" in case],
-    ids=lambda case: case["request"],
-)
-def test_known_near_match_gaps_do_not_route_to_a_different_action(case) -> None:
+def test_known_gap_includes_message_for_observed_surface():
     runner = _load_runner()
-    context = runner._load_runtime(ROOT)
-
-    result = runner._intent(
-        context,
-        {
-            "request": case["request"],
-            "domain": case["domain"],
-            "operation": case["operation"],
-            "keywords": case["keywords"],
-        },
-    )
-
-    assert result["status"] == case["expected_status"]
-    assert result["known_gap"]["code"] == case["expected_gap"]
+    context = runner._catalog_context()
+    action = "course.surface.ai_workbench"
+    result = runner._intent(context, {"action_id": action})
+    direct = asyncio.run(runner._execute_action(context, {"action": action}))
+    assert result["status"] == direct["status"] == "not_implemented"
+    assert result["known_gap"] == direct["known_gap"]
+    assert action in result["known_gap"]["message"]
     assert "candidates" not in result
 
 
@@ -932,3 +920,78 @@ assert "requests" not in sys.modules
 """
     output = subprocess.check_output([sys.executable, "-BS", "-c", program, str(RUNNER), *args])
     assert json.loads(output)["status"] in {"ok", "selected"}
+
+
+def test_packaged_adapters_match_current_cli(monkeypatch):
+    runner = _load_runner()
+    index = json.loads(RUNNER.with_name("command_adapters.json").read_bytes())
+    assert index == runner._build_adapter_index(runner._catalog_context())
+    monkeypatch.setattr(runner, "_cli_parser", lambda _: pytest.fail("loaded parser"))
+    context = runner._catalog_context()
+    action = runner._intent(context, {"action_id": "homework.score.set"})
+    assert action["parameter_adapters"]
+    assert any(a["name"] == "score" for adapter in action["parameter_adapters"]
+               for a in adapter["arguments"])
+
+
+def test_doctor_uses_fallback_without_writes_or_api(tmp_path, monkeypatch, capsys):
+    runner = _load_runner()
+    blocked = tmp_path / "file"
+    blocked.write_text("blocked")
+    fallback = tmp_path / "store"
+    profile = runner._profile_id("demo")
+    runner._activate_profile(fallback, profile, "demo", "Demo")
+    (runner._profile_dir(fallback, profile) / "cookies.json").write_text("{}")
+    monkeypatch.setattr(runner, "_data_dir_candidates", lambda: [blocked, fallback])
+    monkeypatch.setattr(runner, "_load_runtime", lambda *_: pytest.fail("loaded runtime"))
+    assert runner.main(["--account=demo", "doctor"]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["using_storage_fallback"] and result["session_exists"]
+    assert result["data_directory"] == str(fallback)
+
+
+def test_profile_operations_do_not_share_network_lock(tmp_path, monkeypatch, capsys):
+    runner = _load_runner()
+    monkeypatch.setenv("CHAOXING_TEACHER_DATA_DIR", str(tmp_path))
+    first, second = map(runner._profile_id, ("a", "b"))
+    runner._activate_profile(tmp_path, first, "a", "A")
+    runner._activate_profile(tmp_path, second, "b", "B")
+    original = runner._data_lock
+    monkeypatch.setattr(runner, "_data_lock", lambda path: original(path, 0))
+    with original(runner._profile_dir(tmp_path, first)):
+        runner.main(["--account=a", "logout"])
+        assert json.loads(capsys.readouterr().out)["status"] == "busy"
+        runner.main(["--account=b", "logout"])
+        assert json.loads(capsys.readouterr().out)["logged_out"]
+    assert runner._account_metadata(tmp_path, first)["account_name"] == "A"
+    assert runner._active_profile_id(tmp_path) is None
+
+
+def test_explicit_session_check_reused_once_and_never_on_token(tmp_path):
+    runner = _load_runner()
+    calls = []
+
+    class Session:
+        async def execute(self, action):
+            calls.append(action)
+            return {"status": "ok", "result": {"logged_in": True}}
+
+    context = runner._load_runtime(tmp_path)
+    context["runtime"] = Session()
+    cookie = context["settings"].cookie_file
+    cookie.parent.mkdir(parents=True, exist_ok=True)
+    cookie.write_text("{}")
+    asyncio.run(runner._session(context))
+    assert asyncio.run(runner._login_requirement(context)) is None
+    assert len(calls) == 1
+    asyncio.run(runner._login_requirement(context))
+    asyncio.run(runner._session(context))
+    asyncio.run(runner._login_requirement(context, fresh=True))
+    assert len(calls) == 4
+
+
+def test_login_diagnostic_stays_valid_json(capsys):
+    runner = _load_runner()
+    sample = 'a"b\\c'
+    runner._emit({"status": "error", "value": [sample, 0, False]}, (sample, "0"))
+    assert json.loads(capsys.readouterr().out)["value"] == ["[未回显]", 0, False]

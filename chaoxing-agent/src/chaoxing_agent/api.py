@@ -19,6 +19,9 @@ from uuid import uuid4
 import requests
 
 from ._aes import encrypt_cbc
+from .notice_files import (
+    FileUpload, NoticeFileError, duplicate_draft, upload_attachments, verify_files, verify_recipients,
+)
 
 AUTH_CHECK_URL = "https://i.chaoxing.com/"
 LOGIN_PAGE_URL = "https://passport2.chaoxing.com/login"
@@ -1787,9 +1790,7 @@ def parse_notice_payload(payload: dict[str, Any]) -> tuple[list[dict[str, Any]],
                 "is_top": bool(raw.get("top")),
                 "send_tag": raw.get("sendTag"),
                 "source_url": str(raw.get("sourceUrl") or ""),
-                "attachments": raw.get("attachment")
-                if isinstance(raw.get("attachment"), list)
-                else [],
+                "attachments": _json_list(raw.get("attachment")),
                 "images": raw.get("img_data") if isinstance(raw.get("img_data"), list) else [],
                 "allow_comments": raw.get("allow_comments"),
                 "show_comments": raw.get("showComments"),
@@ -38459,14 +38460,13 @@ class ChaoxingAPI:
             raise ChaoxingAPIError("resource page exposed an unexpected upload endpoint")
         content_type = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
         try:
-            with path.open("rb") as stream:
-                upload_response = context["session"].post(
-                    upload_url,
-                    data={"source": "1"},
-                    files={"file": (path.name, stream, content_type)},
-                    timeout=max(self.timeout, 300),
-                    headers={"Referer": context["root_url"]},
-                )
+            body = FileUpload(path, content_type)
+            upload_response = context["session"].post(
+                upload_url,
+                data=body,
+                timeout=max(self.timeout, 300),
+                headers={"Referer": context["root_url"], "Content-Type": body.content_type},
+            )
             upload_response.raise_for_status()
             uploaded = self._resource_json(upload_response, "local file upload")
         except (OSError, requests.RequestException) as exc:
@@ -42602,9 +42602,11 @@ class ChaoxingAPI:
         content: str,
         *,
         recipient_classes: list[str] | None = None,
+        expected_files: list[dict[str, Any]] | None = None,
         draft_query: str = "",
         scheduled_send_time: Any = None,
         clear_schedule: bool = False,
+        _expected_draft: dict[str, Any] | None = None,
         allow_comments: bool = True,
         show_comments: bool = False,
         hide_read_status: bool = False,
@@ -42621,32 +42623,62 @@ class ChaoxingAPI:
                 draft_query,
             )
 
+        if _expected_draft:
+            for key in ("draft_id", "version", "title", "content", "attachments",
+                        "images", "send_time", "recipients", "update_time"):
+                if before.get(key) != _expected_draft.get(key):
+                    raise ChaoxingAPIError("取消定时后草稿已变化，未写入后续编辑")
         selectors = recipient_classes
         if selectors is None and before:
             selectors = [
                 str(item.get("clazzId"))
                 for item in before.get("recipients", [])
-                if isinstance(item, dict) and item.get("type") == 4 and item.get("clazzId")
+                if isinstance(item, dict) and str(item.get("type")) == "4" and item.get("clazzId")
             ]
-        if not selectors:
+            verify_recipients(before, selectors)
+        if selectors is None:
             selectors = [clazz["clazz_id"]]
+        if not selectors:
+            raise ChaoxingAPIError("at least one recipient class is required")
         recipients: list[dict[str, Any]] = []
         for selector in selectors:
             resolved = resolve_class(course, str(selector))
             if resolved["clazz_id"] not in {item["clazz_id"] for item in recipients}:
                 recipients.append(resolved)
 
-        editor = self._notice_editor_context(course, clazz)
+        if clear_schedule and scheduled_send_time is not None:
+            raise ChaoxingAPIError("不能同时取消定时并安排发送")
+        if clear_schedule and not before:
+            raise ChaoxingAPIError("取消定时需要指定原草稿")
         if clear_schedule:
             send_time: int | str = ""
         elif scheduled_send_time is not None:
             send_time = parse_notice_send_time(scheduled_send_time)
         elif before and before.get("send_time"):
-            send_time = int(before["send_time"])
+            raise ChaoxingAPIError("原稿仍有定时。请使用定时操作更新发送时间或明确取消定时")
         else:
             send_time = ""
 
         recipient_ids = [item["clazz_id"] for item in recipients]
+        pending_edit = None
+        if clear_schedule and before:
+            # A server can retain its timer even when sendTime is blank.
+            # Do not put pending edits into a draft that could still be sent.
+            original_ids = [str(r.get("clazzId")) for r in before.get("recipients", [])
+                            if isinstance(r, dict)]
+            if not original_ids:
+                raise NoticeFileError("无法核对原稿收件班级")
+            verify_recipients(before, original_ids)
+            if (before["title"] != title or before["content"] != content
+                    or sorted(original_ids) != sorted(map(str, recipient_ids))):
+                if not before.get("draft_id"):
+                    raise ChaoxingAPIError("未能核对原草稿 ID")
+                pending_edit = (title, content, recipient_ids)
+                title, content = before["title"], before["content"]
+                recipients = [resolve_class(course, key) for key in original_ids]
+                recipient_ids = [item["clazz_id"] for item in recipients]
+                verify_recipients(before, recipient_ids)
+        editor = self._notice_editor_context(course, clazz)
         receiver_data = [
             {"type": 4, "clazzId": item["clazz_id"], "name": item["clazz_name"]}
             for item in recipients
@@ -42661,6 +42693,17 @@ class ChaoxingAPI:
             for item in recipients
         ]
         attachments = before.get("attachments", []) if before else []
+        if expected_files:
+            if before:
+                if (before["draft_id"] != draft_query or before.get("send_time")
+                        or before["title"] != title or before["content"] != content
+                        or before.get("images") or before.get("notice_id")):
+                    raise NoticeFileError("草稿已变更，已停止发送")
+                verify_files(before, expected_files, recipient_ids)
+            else:
+                if send_time:
+                    raise NoticeFileError("附件首次保存必须是未定时草稿")
+                attachments = expected_files
         images = before.get("images", []) if before else []
         notice_uuid = str(before.get("notice_uuid") or "") if before else ""
         payload = {
@@ -42708,6 +42751,18 @@ class ChaoxingAPI:
             "sendTime": str(send_time),
             "sendType": 0,
         }
+        if clear_schedule and before:
+            if before.get("rich_content"):
+                payload["rtf_content"] = before["rich_content"]
+            if before.get("allow_comments") is not None:
+                payload["allow_comments"] = str(before["allow_comments"])
+            if before.get("orderly_receive"):
+                payload["orderlyReceive"] = json.dumps(
+                    before["orderly_receive"], ensure_ascii=False, separators=(",", ":")
+                )
+            # Unobserved options must not be reset to the new-draft defaults.
+            payload.pop("showRead")
+            payload.pop("showComments")
         try:
             response = editor["session"].post(
                 NOTICE_DRAFT_SAVE_URL,
@@ -42733,34 +42788,41 @@ class ChaoxingAPI:
         message = message if isinstance(message, dict) else {}
         returned_id = str(message.get("id") or "")
         listing = self.list_notice_drafts(course, search=title)
-        after = resolve_notice_draft(listing["drafts"], returned_id or title)
-        if after["title"] != title or after["content"] != content:
-            raise ChaoxingAPIError(
-                "notice draft was acknowledged, but refreshed title or content differs"
-            )
+        expected_id = returned_id or (before or {}).get("draft_id")
+        if not expected_id or (before and before.get("draft_id") != expected_id):
+            raise ChaoxingAPIError("未能核对保存的草稿 ID")
+        after = resolve_notice_draft(listing["drafts"], expected_id)
+        if (after.get("draft_id") != expected_id or after["title"] != title
+                or after["content"] != content):
+            raise ChaoxingAPIError("草稿 ID、标题或正文回读不符")
         expected_send_time = int(send_time) if send_time != "" else None
         if after.get("send_time") != expected_send_time:
-            if clear_schedule and before and before.get("send_time") and after.get("send_time"):
-                replacement = self.save_notice_draft(
-                    course,
-                    clazz,
-                    title,
-                    content,
-                    recipient_classes=recipient_ids,
-                    allow_comments=allow_comments,
-                    show_comments=show_comments,
-                    hide_read_status=hide_read_status,
+            if clear_schedule:
+                # Rebuilding a timed draft can lose files, options or rich text.
+                # Cancelling a schedule does not authorize deleting the original.
+                raise ChaoxingAPIError(
+                    f"草稿 {expected_id} 仍有定时，可能按原计划发出。未重建或删除原稿"
                 )
-                self.delete_notice_draft(course, before["draft_id"])
-                replacement["before"] = before
-                replacement["replaced_scheduled_draft_id"] = before["draft_id"]
-                replacement["verification"] = (
-                    "Chaoxing preserves a timed draft's schedule when sendTime is blank; "
-                    "created an unscheduled replacement, deleted the timed draft, and verified "
-                    "both states through fresh HTTP draft-list reads"
-                )
-                return replacement
-            raise ChaoxingAPIError("notice draft was acknowledged, but refreshed schedule differs")
+            raise ChaoxingAPIError("通知定时回读不符，可能已安排发送")
+        verify_recipients(after, recipient_ids)
+        if (after.get("images", []) != images
+                or (after.get("notice_id") or "") != ((before or {}).get("notice_id") or "")):
+            raise NoticeFileError("草稿图片或关联通知标识发生变化")
+        if clear_schedule and before:
+            for key in ("rich_content", "allow_comments", "orderly_receive"):
+                if before.get(key) not in (None, "", []) and after.get(key) != before.get(key):
+                    raise NoticeFileError("取消定时后草稿格式或选项回读不符")
+        if expected_files:
+            verify_files(after, expected_files)
+        elif after.get("attachments", []) != attachments:
+            raise NoticeFileError("草稿附件回读不符")
+        if pending_edit:
+            new_title, new_content, new_ids = pending_edit
+            return self.save_notice_draft(
+                course, clazz, new_title, new_content, recipient_classes=new_ids,
+                draft_query=expected_id, _expected_draft=after, allow_comments=allow_comments,
+                show_comments=show_comments, hide_read_status=hide_read_status,
+            )
         return {
             "course_id": course["course_id"],
             "course_name": course["course_name"],
@@ -42830,6 +42892,8 @@ class ChaoxingAPI:
         content: str,
         *,
         recipient_classes: list[str] | None = None,
+        attachment_paths: list[Path] | None = None,
+        scheduled_send_time: Any = None,
         allow_comments: bool = True,
         show_comments: bool = False,
         hide_read_status: bool = False,
@@ -42846,67 +42910,88 @@ class ChaoxingAPI:
             resolved = resolve_class(course, str(selector))
             if resolved["clazz_id"] not in {item["clazz_id"] for item in recipients}:
                 recipients.append(resolved)
-        recipient_ids = [item["clazz_id"] for item in recipients]
-        editor = self._notice_editor_context(course, clazz)
+        ids = [r["clazz_id"] for r in recipients]
+        scheduled = (parse_notice_send_time(scheduled_send_time)
+                     if scheduled_send_time is not None else None)
+        options = dict(
+            recipient_classes=ids, allow_comments=allow_comments,
+            show_comments=show_comments, hide_read_status=hide_read_status,
+        )
+        # The direct addNotice endpoint rejected text notices in live testing.
+        # Immediate delivery uses the same timed-draft mechanism for both paths.
+        old = {}
+        if scheduled is None:
+            for recipient in recipients:
+                notices = self.list_notices(course, recipient, search=title)["notices"]
+                old[recipient["clazz_id"]] = {n["notice_id"] for n in notices}
+        files = []
+        draft_id = ""
         try:
-            response = editor["session"].post(
-                "https://notice.chaoxing.com/pc/course/notice/addNotice",
-                data={
-                    "uuid": editor["uuid"],
-                    "courseId": course["course_id"],
-                    "noticeTarget": json.dumps(
-                        [{"classId": clazz_id} for clazz_id in recipient_ids]
-                    ),
-                    "title": title,
-                    "content": content,
-                    "puids": "",
-                    "clazzs": ",".join(recipient_ids),
-                    "tocc": "",
-                    "attr_file": "[]",
-                    "imgs": "[]",
-                    "isRtf": 1,
-                    "rtf_content": self._notice_rtf(content),
-                    "pcode": "",
-                    "receiveUnreadReminds": "{}",
-                    "sendUnreadReminds": "{}",
-                    "allow_comments": "0" if allow_comments else "1",
-                    "showRead": "2" if hide_read_status else "0",
-                    "showComments": "1" if show_comments else "0",
-                },
-                timeout=self.timeout,
-                headers={
-                    "Referer": editor["editor_url"],
-                    "X-Requested-With": "XMLHttpRequest",
-                },
+            if attachment_paths is not None:
+                if not attachment_paths:
+                    raise NoticeFileError("通知附件列表不能为空")
+                files = upload_attachments(self, course, clazz, attachment_paths)
+            # Use uploaded cloud IDs as well as names, sizes and recipients.
+            prior = self.list_notice_drafts(course, search=title)["drafts"]
+            if any(duplicate_draft(d, title, content, ids, files, scheduled) for d in prior):
+                raise NoticeFileError("已有相同收件班级、正文和附件的定时通知")
+            if files:
+                draft = self.save_notice_draft(
+                    course, clazz, title, content, expected_files=files, **options
+                )["draft"]
+                draft_id = draft["draft_id"]
+        except (OSError, NoticeFileError, ChaoxingAPIError) as exc:
+            raise ChaoxingAPIError(f"未安排发送，已上传文件或草稿可能保留：{exc}") from exc
+
+        try:
+            result = self.save_notice_draft(
+                course, clazz, title, content, draft_query=draft_id, expected_files=files,
+                scheduled_send_time=scheduled or int(datetime.now(UTC).timestamp()*1000)+130_000,
+                **options,
             )
-            response.raise_for_status()
-        except requests.RequestException as exc:
-            raise ChaoxingAPIError(f"notice send request failed: {exc}") from exc
-        try:
-            payload = json.loads(self._decode(response))
-        except json.JSONDecodeError as exc:
-            raise ChaoxingAPIError("notice send response was not JSON") from exc
-        if not isinstance(payload, dict) or payload.get("status") is not True:
-            message = payload.get("msg") if isinstance(payload, dict) else ""
-            raise ChaoxingAPIError(str(message or "notice send was not acknowledged"))
-        message = payload.get("msg")
-        message = message if isinstance(message, dict) else {}
-        notice_id = str(message.get("idCode") or "")
-        notice_uuid = str(message.get("uuid") or "")
-        after = self.list_notices(course, recipients[0], search=title)
-        published = resolve_notice(after["notices"], notice_id or notice_uuid or title)
-        if published["title"] != title or published["content"] != content:
-            raise ChaoxingAPIError("notice was acknowledged, but refreshed content does not match")
-        return {
-            "course_id": course["course_id"],
-            "course_name": course["course_name"],
-            "recipient_classes": [
-                {"clazz_id": item["clazz_id"], "clazz_name": item["clazz_name"]}
-                for item in recipients
-            ],
-            "notice": published,
-            "verification": "new notice ID, title, and content matched a refreshed notice list",
-        }
+            draft_id = result["draft"]["draft_id"]
+        except (NoticeFileError, ChaoxingAPIError) as exc:
+            raise ChaoxingAPIError(
+                f"草稿 {draft_id or title} 的定时发送未核实，可能已安排，请先检查，勿重复发送：{exc}"
+            ) from exc
+        if scheduled is not None:
+            return result
+
+        verified = {}
+        deadline = monotonic() + 300
+        while monotonic() < deadline:
+            sleep(15)
+            for recipient in recipients:
+                key = recipient["clazz_id"]
+                if key in verified:
+                    continue
+                try:
+                    listing = self.list_notices(course, recipient, search=title)
+                    matches = [
+                        n for n in listing["notices"] if n["notice_id"] not in old[key]
+                        and n["title"] == title and n["content"] == content and not n.get("images")
+                    ]
+                    if len(matches) != 1:
+                        continue
+                    verify_files(matches[0], files)
+                except (ChaoxingAPIError, NoticeFileError):
+                    continue
+                verified[key] = matches[0]
+            if len(verified) == len(recipients):
+                return {
+                    "course_id": course["course_id"], "course_name": course["course_name"],
+                    "recipient_classes": [
+                        {"clazz_id": r["clazz_id"], "clazz_name": r["clazz_name"]}
+                        for r in recipients
+                    ],
+                    "notice": verified[ids[0]],
+                    "verified_notice_ids": {k: n["notice_id"] for k, n in verified.items()},
+                    "verification": "各收件班级均已回读新通知，标题、正文、附件名称、大小和文件标识一致",
+                }
+        missing = [r["clazz_name"] for r in recipients if r["clazz_id"] not in verified]
+        raise ChaoxingAPIError(
+            f"草稿 {draft_id} 已定时，已核实班级 ID {list(verified)}，未核实通知或附件的班级 {missing}。请检查后再决定是否重发"
+        )
 
     def edit_notice(
         self,

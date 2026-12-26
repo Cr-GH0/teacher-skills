@@ -35,16 +35,31 @@ function Save-JwglDraft {
     if (!$Class.StartsWith("($Year-$Term)-", [StringComparison]::Ordinal)) {
         throw '成绩草稿须指定包含学年学期的完整教学班名称。'
     }
-    $inputRows = @(Import-Csv -LiteralPath $Source -Encoding utf8)
-    $header = @($inputRows[0].PSObject.Properties.Name) -join ','
-    if (!$inputRows.Count -or $header -cnotin '学号,姓名,分项,成绩','学号,姓名,分项,成绩,原成绩') {
-        throw 'CSV 表头为 学号,姓名,分项,成绩，可选末列为 原成绩。文件须有成绩记录。'
-    }
-    $entries = @($inputRows | ForEach-Object {
-        [pscustomobject]@{ student=$_.学号; name=$_.姓名; component=$_.分项; score=$_.成绩; expectedScore=$_.原成绩 }
-    })
+    # Import-Csv silently drops excess fields. Parse the CSV records before binding columns.
+    $sourcePath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Source)
+    $reader = [Microsoft.VisualBasic.FileIO.TextFieldParser]::new($sourcePath, [Text.UTF8Encoding]::new($false, $true), $true)
+    try {
+        $reader.SetDelimiters(',')
+        $reader.HasFieldsEnclosedInQuotes = $true
+        $header = $reader.ReadFields()
+        if ($header.Count -notin 4,5 -or $header[0] -cne '学号' -or $header[1] -cne '姓名' -or
+            $header[2] -cne '分项' -or $header[3] -cne '成绩' -or ($header.Count -eq 5 -and $header[4] -cne '原成绩')) {
+            throw 'CSV 表头为 学号,姓名,分项,成绩，可选末列为 原成绩。文件须有成绩记录。'
+        }
+        $entries = @(while (!$reader.EndOfData) {
+            $line = $reader.LineNumber
+            $fields = $reader.ReadFields()
+            if ($fields.Count -ne $header.Count) {
+                throw "CSV 第 $line 行有 $($fields.Count) 列，与表头 $($header.Count) 列不符。"
+            }
+            [pscustomobject]@{ student=$fields[0]; name=$fields[1]; component=$fields[2]
+                score=$fields[3]; expectedScore=$(if ($fields.Count -eq 5) { $fields[4] } else { '' }) }
+        })
+    } catch [Microsoft.VisualBasic.FileIO.MalformedLineException] {
+        throw "CSV 第 $($reader.ErrorLineNumber) 行引号或字段格式错误。"
+    } finally { $reader.Dispose() }
     $grades = @(ConvertTo-JwglDraftRows $entries)
-    $version = if ($header.EndsWith(',原成绩')) { 2 } else { 1 }
+    $version = if ($header.Count -eq 5) { 2 } else { 1 }
     $draft = [ordered]@{ version=$version; year=$Year; term=$Term; teachingClass=$Class; entries=$grades }
     Write-JwglFile $Path ([Text.Encoding]::UTF8.GetBytes(($draft | ConvertTo-Json -Depth 5)))
     [pscustomobject]@{ output=$Path; teachingClass=$Class; entries=$grades.Count }

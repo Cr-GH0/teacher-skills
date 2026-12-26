@@ -9,7 +9,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import parse_qs, quote, urljoin, urlsplit
 
-from .api import ChaoxingAPIError, parse_review_summary, resolve_class
+from .api import ChaoxingAPIError, resolve_class
 
 
 class ReviewForm(HTMLParser):
@@ -60,10 +60,18 @@ def return_report(api, params):
     path = Path(params["file"])
     data = path.read_bytes()
     score = str(params["score"])
-    if not (row["student_name"] == name and name in path.name and clazz["clazz_name"] in path.name
-            and path.suffix.lower() == ".pdf" and data.startswith(b"%PDF-")
+    # Bind by the selected answer and immutable content, not a naming convention.
+    answer_id = str(row.get("answer_id") or "")
+    if not answer_id or answer_id != str(params["submission"]) or row["student_name"] != name:
+        raise ChaoxingAPIError("作答 ID 或学生姓名不符")
+    for key in ("person_id", "student_no"):
+        if params.get(key) and str(row.get(key)) != str(params[key]):
+            raise ChaoxingAPIError("学生标识不符")
+    if str(info["review"].get("work_answer_id") or answer_id) != answer_id:
+        raise ChaoxingAPIError("作答与批阅页不符")
+    if not (path.suffix.lower() == ".pdf" and data.startswith(b"%PDF-")
             and hashlib.sha256(data).hexdigest() == params["sha256"]):
-        raise ChaoxingAPIError("报告姓名、班级或文件校验不符")
+        raise ChaoxingAPIError("报告文件校验不符")
     live_text = ' '.join(x['text'] for x in info['review']['student_answers']).strip()
     if hashlib.sha256(live_text.encode()).hexdigest() != params["answer_sha256"]:
         raise ChaoxingAPIError("作答已变更")
@@ -113,7 +121,11 @@ def return_report(api, params):
         raise ChaoxingAPIError(str(reply.get("msg") or "批阅表单未保存"))
     check=read()
     saved,_=load_form()
-    if (Decimal(str(check["submission"]["score"]))!=Decimal(score) or check["submission"]["status"]=="待批阅"
+    if (str(check["review"].get("work_answer_id") or answer_id) != answer_id
+        or any(check["submission"].get(k) != row.get(k)
+            for k in ("answer_id", "student_name", "person_id", "student_no"))
+        or Decimal(str(check["submission"]["score"])) != Decimal(score)
+        or check["submission"]["status"] == "待批阅"
         or obj not in saved.fields.get("comment","") or path.name not in saved.fields.get("comment","")):
         raise ChaoxingAPIError("平台已接收提交，成绩或个人批语附件尚未完整回读；重新检查后再决定是否重试")
     return {"student":name,"score":score,"file":path.name,"verification":"个人批语附件及成绩已回读核对"}

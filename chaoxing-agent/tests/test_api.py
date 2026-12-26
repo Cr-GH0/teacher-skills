@@ -1,5 +1,7 @@
 import json
 import zipfile
+from email.parser import BytesParser
+from email.policy import default
 from pathlib import Path
 from urllib.parse import quote
 
@@ -9631,7 +9633,21 @@ def test_resource_link_upload_download_and_permission_contracts(
     assert upload_session.calls[0][1].startswith(
         "https://mooc1.chaoxing.com/upload-ans/upload/uploadNew"
     )
-    assert "files" in upload_session.calls[0][2]
+    request = upload_session.calls[0][2]
+    assert "files" not in request
+    mime = request["headers"]["Content-Type"]
+    body = b"".join(request["data"])
+    assert len(body) == len(request["data"])
+    multipart = BytesParser(policy=default).parsebytes(
+        f"Content-Type: {mime}\r\n\r\n".encode() + body
+    )
+    source, part = multipart.iter_parts()
+    assert source.get_param("name", header="Content-Disposition") == "source"
+    assert source.get_content() == "1"
+    assert part.get_param("name", header="Content-Disposition") == "file"
+    assert part.get_filename() == upload_path.name
+    assert part.get_content_type() == "text/plain"
+    assert part.get_payload(decode=True) == upload_path.read_bytes()
     upload_record = json.loads(upload_session.calls[1][2]["data"]["jsonData"])[0]
     assert upload_record["objectId"] == "object-1"
 

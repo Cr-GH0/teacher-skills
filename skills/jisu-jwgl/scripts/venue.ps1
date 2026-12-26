@@ -22,6 +22,7 @@ function Submit-JwglVenueBooking {
     $match = @($available | Where-Object { $_.cd_id -ceq $RecordId -and [string]$_.sfkjy -ne '0' })
     if ($match.Count -ne 1 -or !$match[0].xqh_id) { throw '无法确认所选场地在这个时段可预约。' }
     $room = $match[0]
+    if ($Filters.campus -and [string]$room.xqh_id -cne [string]$Filters.campus) { throw '返回场地校区不符。' }
     $view = Get-JwglModulePage (Find-JwglMenu $Menus 'N211205')
     $url = '/jwglxt/cdjy/cdjy_cxKxcdlb.html?ymly=cdjysq&gnmkdm=N211205'
     $child = Invoke-JwglRequest $url -Referer $view.Uri
@@ -59,7 +60,11 @@ function Submit-JwglVenueBooking {
         }
         $again = Get-JwglRegisteredModule $Menus 'venue-bookings' $Year $TermCode @{} $User
         $new = @($again | Where-Object { $_.yyxx_id -and $_.yyxx_id -cnotin $known -and
-            ($_.cdmc -ceq $room.cdmc -or $_.cd_id -ceq $RecordId) -and [string]$_.jyly -ceq $Reason.Trim() })
+            [string]$_.cd_id -ceq $RecordId -and [string]$_.xqh_id -ceq [string]$room.xqh_id -and
+            [string]$_.zcd -ceq [string]$form['cdyyModel.zcd'] -and
+            [string]$_.xqj -ceq [string]$form['cdyyModel.xqj'] -and
+            [string]$_.jcd -ceq [string]$form['cdyyModel.jcd'] -and
+            [string]$_.jyly -ceq $Reason.Trim() })
         if ($new.Count -ne 1) { throw '无法读回唯一匹配的新预约申请。' }
         $summary.requestId = [string]$new[0].yyxx_id
     } catch { throw '预约请求可能已发出，但无法确认最终状态。请先查询预约记录。' }

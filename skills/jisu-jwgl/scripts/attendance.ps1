@@ -46,8 +46,8 @@ function Submit-JwglAttendance {
     if ($limit -ne '') {
         $days = 0
         $date = [datetime]::ParseExact(([string]$s.rq).Substring(0,10), 'yyyy-MM-dd', [cultureinfo]::InvariantCulture)
-        if (![int]::TryParse($limit, [ref]$days) -or $days -lt 0 -or ([DateTimeOffset]::UtcNow.ToOffset([TimeSpan]::FromHours(8))).DateTime -gt $date.AddDays($days)) {
-            throw '已超过学校规定的点名填报期限，或无法核对期限。'
+        if (![int]::TryParse($limit, [ref]$days) -or $days -lt 0 -or ([DateTimeOffset]::UtcNow.ToOffset([TimeSpan]::FromHours(8))).Date -gt $date.AddDays($days)) {
+            throw '按点名页 tbts 计算已过截止日，或无法解析天数。'
         }
     }
     $csv = @(Import-Csv -LiteralPath $InputFile -Encoding utf8)
@@ -93,9 +93,11 @@ function Submit-JwglAttendance {
         $readback = Get-JwglJson $Context.Path $Context.Query $Context.View.Uri
         if ($readback.Count -ne $expected.Count) { throw '读回人数不一致。' }
         foreach ($row in $readback) {
-            if (!$row.jxdm_id -or !$expected.ContainsKey([string]$row.xh_id) -or [string]$row.dmlbm -cne $expected[[string]$row.xh_id]) {
-                throw '读回状态不一致。'
+            $id = [string]$row.xh_id
+            if (!$row.jxdm_id -or !$expected.ContainsKey($id) -or [string]$row.dmlbm -cne $expected[$id]) {
+                throw '点名回读有重复、未知学生或状态不一致。'
             }
+            [void]$expected.Remove($id)
         }
     } catch { throw '点名结果未能确认。请先用 attendance-roster 查询，再决定是否重试。' }
     $summary.result='verified'

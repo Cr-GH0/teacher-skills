@@ -876,7 +876,7 @@ IMPLEMENTED_ACTIONS: tuple[ActionSpec, ...] = (
         CapabilityState.IMPLEMENTED,
         "http_api",
         live_verified=True,
-        description="删除收件箱文件夹；其中通知进入回收站，执行前必须确认。",
+        description="删除收件箱文件夹；其中通知进入回收站，执行前核对已有授权。",
         aliases=("删除通知文件夹",),
     ),
     ActionSpec(
@@ -930,7 +930,7 @@ IMPLEMENTED_ACTIONS: tuple[ActionSpec, ...] = (
         ActionRisk.DELETE,
         CapabilityState.IMPLEMENTED,
         "http_api",
-        description="永久删除最多 60 条回收站通知；无法恢复，执行前必须确认。",
+        description="永久删除最多 60 条回收站通知；无法恢复，执行前核对已有授权。",
         aliases=("彻底删除通知", "永久删除回收站通知"),
     ),
     ActionSpec(
@@ -940,7 +940,7 @@ IMPLEMENTED_ACTIONS: tuple[ActionSpec, ...] = (
         ActionRisk.DELETE,
         CapabilityState.IMPLEMENTED,
         "http_api",
-        description="分批永久删除个人通知回收站全部内容；无法恢复，执行前必须确认。",
+        description="分批永久删除个人通知回收站全部内容；无法恢复，执行前核对已有授权。",
         aliases=("清空通知回收站",),
     ),
     ActionSpec(
@@ -1163,7 +1163,7 @@ IMPLEMENTED_ACTIONS: tuple[ActionSpec, ...] = (
         CapabilityState.IMPLEMENTED,
         "http_api",
         live_verified=True,
-        description="在指定个人小组文件夹中新建共享小组；执行前必须确认并刷新核验。",
+        description="在指定个人小组文件夹中新建共享小组；执行前核对已有授权并刷新核验。",
         aliases=("创建小组", "新建共享小组"),
     ),
     ActionSpec(
@@ -1174,7 +1174,7 @@ IMPLEMENTED_ACTIONS: tuple[ActionSpec, ...] = (
         CapabilityState.IMPLEMENTED,
         "http_api",
         live_verified=True,
-        description="修改有权限的小组名称或简介；执行前必须确认并回读核验。",
+        description="修改有权限的小组名称或简介；执行前核对已有授权并回读核验。",
         aliases=("修改小组名称", "编辑小组简介"),
     ),
     ActionSpec(
@@ -1666,7 +1666,7 @@ IMPLEMENTED_ACTIONS: tuple[ActionSpec, ...] = (
         ActionRisk.DELETE,
         CapabilityState.IMPLEMENTED,
         "http_api",
-        description="退出非本人创建且允许退出的小组；会失去成员访问，执行前必须确认。",
+        description="退出非本人创建且允许退出的小组；会失去成员访问，执行前核对已有授权。",
         aliases=("退出小组",),
     ),
     ActionSpec(
@@ -1677,7 +1677,7 @@ IMPLEMENTED_ACTIONS: tuple[ActionSpec, ...] = (
         CapabilityState.IMPLEMENTED,
         "http_api",
         live_verified=True,
-        description="解散本人创建且有解散权限的个人小组，并刷新确认消失；执行前必须确认。",
+        description="解散本人创建且有解散权限的个人小组，并刷新确认消失；执行前核对已有授权。",
         aliases=("解散小组", "删除本人小组"),
     ),
     ActionSpec(
@@ -1754,7 +1754,7 @@ IMPLEMENTED_ACTIONS: tuple[ActionSpec, ...] = (
         ActionRisk.PERMISSION,
         CapabilityState.IMPLEMENTED,
         "http_api",
-        description="增删指定管理员的细分管理权限，并回读核验；执行前必须确认。",
+        description="增删指定管理员的细分管理权限，并回读核验；执行前核对已有授权。",
         aliases=("设置小组管理员权限",),
     ),
     ActionSpec(
@@ -1785,7 +1785,7 @@ IMPLEMENTED_ACTIONS: tuple[ActionSpec, ...] = (
         ActionRisk.PERMISSION,
         CapabilityState.IMPLEMENTED,
         "http_api",
-        description="按一个或多个 PUID 将人员加入个人小组，并刷新成员列表核验；执行前必须确认。",
+        description="按一个或多个 PUID 将人员加入个人小组，并刷新成员列表核验；执行前核对已有授权。",
         aliases=("添加小组成员", "邀请小组成员"),
     ),
     ActionSpec(
@@ -1795,7 +1795,7 @@ IMPLEMENTED_ACTIONS: tuple[ActionSpec, ...] = (
         ActionRisk.PERMISSION,
         CapabilityState.IMPLEMENTED,
         "http_api",
-        description="将指定成员设为或取消管理员，并刷新角色核验；执行前必须确认。",
+        description="将指定成员设为或取消管理员，并刷新角色核验；执行前核对已有授权。",
         aliases=("设置小组管理员", "取消小组管理员"),
     ),
     ActionSpec(
@@ -1805,7 +1805,7 @@ IMPLEMENTED_ACTIONS: tuple[ActionSpec, ...] = (
         ActionRisk.DELETE,
         CapabilityState.IMPLEMENTED,
         "http_api",
-        description="从个人小组移除指定成员并刷新确认消失；执行前必须确认。",
+        description="从个人小组移除指定成员并刷新确认消失；执行前核对已有授权。",
         aliases=("删除小组成员", "移出小组成员"),
     ),
     ActionSpec(
@@ -1815,7 +1815,7 @@ IMPLEMENTED_ACTIONS: tuple[ActionSpec, ...] = (
         ActionRisk.PERMISSION,
         CapabilityState.IMPLEMENTED,
         "http_api",
-        description="将本人创建的小组转让给指定现有成员，当前账号随即失去创建者身份；执行前必须确认。",
+        description="将本人创建的小组转让给指定现有成员，当前账号随即失去创建者身份；执行前核对已有授权。",
         aliases=("转让小组", "转让小组创建者"),
     ),
     ActionSpec(
@@ -1825,7 +1825,7 @@ IMPLEMENTED_ACTIONS: tuple[ActionSpec, ...] = (
         ActionRisk.DELETE,
         CapabilityState.IMPLEMENTED,
         "http_api",
-        description="清除小组内没有学习通 PUID 的外部成员并刷新核验；执行前必须确认。",
+        description="清除小组内没有学习通 PUID 的外部成员并刷新核验；执行前核对已有授权。",
         aliases=("清除非超星成员", "清除非学习通成员"),
     ),
     ActionSpec(
@@ -1902,7 +1902,7 @@ IMPLEMENTED_ACTIONS: tuple[ActionSpec, ...] = (
         CapabilityState.IMPLEMENTED,
         "http_api",
         live_verified=True,
-        description="删除个人小组文件夹并刷新树核验；执行前必须确认。",
+        description="删除个人小组文件夹并刷新树核验；执行前核对已有授权。",
         aliases=("删除小组文件夹",),
     ),
     ActionSpec(
@@ -1935,7 +1935,7 @@ IMPLEMENTED_ACTIONS: tuple[ActionSpec, ...] = (
         CapabilityState.IMPLEMENTED,
         "http_api",
         live_verified=True,
-        description="向指定个人小组发布纯文本话题并回读核验；发布前必须确认。",
+        description="向指定个人小组发布纯文本话题并回读核验；发布前核对已有授权。",
         aliases=("发布小组话题", "发起小组讨论"),
     ),
     ActionSpec(
@@ -2023,7 +2023,7 @@ IMPLEMENTED_ACTIONS: tuple[ActionSpec, ...] = (
         CapabilityState.IMPLEMENTED,
         "http_api",
         live_verified=True,
-        description="回复个人小组话题或指定回复，并通过回读核验；发布前必须确认。",
+        description="回复个人小组话题或指定回复，并通过回读核验；发布前核对已有授权。",
         aliases=("回复小组话题",),
     ),
     ActionSpec(
@@ -2122,7 +2122,7 @@ IMPLEMENTED_ACTIONS: tuple[ActionSpec, ...] = (
         CapabilityState.IMPLEMENTED,
         "http_api",
         live_verified=True,
-        description="删除有管理权限的小组话题文件夹并刷新树核验；执行前必须确认。",
+        description="删除有管理权限的小组话题文件夹并刷新树核验；执行前核对已有授权。",
         aliases=("删除小组话题文件夹",),
     ),
     ActionSpec(
@@ -2188,7 +2188,7 @@ IMPLEMENTED_ACTIONS: tuple[ActionSpec, ...] = (
         CapabilityState.IMPLEMENTED,
         "http_api+local_state",
         live_verified=True,
-        description="发布指定小组话题草稿，回读正文后移除本地草稿记录；发布前必须确认。",
+        description="发布指定小组话题草稿，回读正文后移除本地草稿记录；发布前核对已有授权。",
         aliases=("发布小组话题草稿",),
     ),
     ActionSpec(
@@ -2424,7 +2424,7 @@ IMPLEMENTED_ACTIONS: tuple[ActionSpec, ...] = (
         CapabilityState.IMPLEMENTED,
         "http_api",
         description=(
-            "覆盖上一份作答记录并进入新的答题表单；执行前必须确认，且只有服务器确认"
+            "覆盖上一份作答记录并进入新的答题表单；执行前核对已有授权，且只有服务器确认"
             "重做并回读到匹配表单才报告成功。当前账号没有可重做样本，尚未实测。"
         ),
         aliases=("重新作答学生作业", "覆盖并重做我的作业"),
@@ -2584,7 +2584,7 @@ IMPLEMENTED_ACTIONS: tuple[ActionSpec, ...] = (
         ActionRisk.PUBLISH,
         CapabilityState.IMPLEMENTED,
         "http_api",
-        description="代表当前账号接受指定课程的在线学习诚信承诺；执行前必须确认并在提交后回读。",
+        description="代表当前账号接受指定课程的在线学习诚信承诺；执行前核对已有授权并在提交后回读。",
         aliases=("同意在线学习承诺书", "接受诚信承诺"),
     ),
     ActionSpec(
@@ -2682,7 +2682,7 @@ IMPLEMENTED_ACTIONS: tuple[ActionSpec, ...] = (
         ActionRisk.PUBLISH,
         CapabilityState.IMPLEMENTED,
         "http_api",
-        description="从学校学生库选定一名学生加入班级；执行前必须确认并在执行后回读。",
+        description="从学校学生库选定一名学生加入班级；执行前核对已有授权并在执行后回读。",
         aliases=("学生库添加", "添加已有学生"),
     ),
     ActionSpec(
@@ -2692,7 +2692,7 @@ IMPLEMENTED_ACTIONS: tuple[ActionSpec, ...] = (
         ActionRisk.PUBLISH,
         CapabilityState.IMPLEMENTED,
         "http_api",
-        description="按姓名及学号、工号、手机号或邮箱添加学生；执行前必须确认并回读。",
+        description="按姓名及学号、工号、手机号或邮箱添加学生；执行前核对已有授权并回读。",
         aliases=("手动添加学生", "按学号添加学生"),
     ),
     ActionSpec(
@@ -2702,7 +2702,7 @@ IMPLEMENTED_ACTIONS: tuple[ActionSpec, ...] = (
         ActionRisk.DELETE,
         CapabilityState.IMPLEMENTED,
         "http_api",
-        description="从指定班级移除一名学生；执行前必须确认并在执行后回读。",
+        description="从指定班级移除一名学生；执行前核对已有授权并在执行后回读。",
         aliases=("移除学生", "删除班级学生"),
     ),
     ActionSpec(
@@ -2723,7 +2723,7 @@ IMPLEMENTED_ACTIONS: tuple[ActionSpec, ...] = (
         ActionRisk.PUBLISH,
         CapabilityState.IMPLEMENTED,
         "http_api",
-        description="批准或拒绝一条加入班级申请；执行前必须确认并在执行后回读。",
+        description="批准或拒绝一条加入班级申请；执行前核对已有授权并在执行后回读。",
         aliases=("批准入班", "拒绝入班", "审批学生加入"),
     ),
     ActionSpec(
@@ -2733,7 +2733,7 @@ IMPLEMENTED_ACTIONS: tuple[ActionSpec, ...] = (
         ActionRisk.PUBLISH,
         CapabilityState.IMPLEMENTED,
         "http_api",
-        description="在同一课程的两个班级之间移动一名学生；执行前必须确认并双向回读。",
+        description="在同一课程的两个班级之间移动一名学生；执行前核对已有授权并双向回读。",
         aliases=("学生换班", "转移学生"),
     ),
     ActionSpec(
@@ -2787,7 +2787,7 @@ IMPLEMENTED_ACTIONS: tuple[ActionSpec, ...] = (
         ActionRisk.PUBLISH,
         CapabilityState.IMPLEMENTED,
         "http_api",
-        description="从退课日志恢复学生及其学习；执行前必须确认，执行后重新读取核验。",
+        description="从退课日志恢复学生及其学习；执行前核对已有授权，执行后重新读取核验。",
         aliases=("恢复学生", "恢复退课", "重新加入班级"),
     ),
     ActionSpec(
@@ -2819,7 +2819,7 @@ IMPLEMENTED_ACTIONS: tuple[ActionSpec, ...] = (
         ActionRisk.PUBLISH,
         CapabilityState.IMPLEMENTED,
         "http_api",
-        description="从教师库选定人员，以教师或助教身份加入课程；执行前必须确认并回读。",
+        description="从教师库选定人员，以教师或助教身份加入课程；执行前核对已有授权并回读。",
         aliases=("教师库添加", "添加已有教师", "添加已有助教"),
     ),
     ActionSpec(
@@ -2829,7 +2829,7 @@ IMPLEMENTED_ACTIONS: tuple[ActionSpec, ...] = (
         ActionRisk.PUBLISH,
         CapabilityState.IMPLEMENTED,
         "http_api",
-        description="按姓名及工号、手机号或超星号添加教师或助教；执行前必须确认并回读。",
+        description="按姓名及工号、手机号或超星号添加教师或助教；执行前核对已有授权并回读。",
         aliases=("手动添加教师", "按工号添加助教"),
     ),
     ActionSpec(
@@ -2839,7 +2839,7 @@ IMPLEMENTED_ACTIONS: tuple[ActionSpec, ...] = (
         ActionRisk.DELETE,
         CapabilityState.IMPLEMENTED,
         "http_api",
-        description="从课程教学团队移除教师或助教；执行前必须确认并在执行后回读。",
+        description="从课程教学团队移除教师或助教；执行前核对已有授权并在执行后回读。",
         aliases=("移除教师", "移除助教", "删除团队成员"),
     ),
     ActionSpec(
@@ -2860,7 +2860,7 @@ IMPLEMENTED_ACTIONS: tuple[ActionSpec, ...] = (
         ActionRisk.PUBLISH,
         CapabilityState.IMPLEMENTED,
         "http_api",
-        description="修改课程教学团队成员的一个或多个权限；执行前必须确认，执行后逐项回读核验。",
+        description="修改课程教学团队成员的一个或多个权限；执行前核对已有授权，执行后逐项回读核验。",
         aliases=("修改教师权限", "设置助教权限", "授予团队成员权限", "收回团队成员权限"),
     ),
     ActionSpec(
@@ -2903,7 +2903,7 @@ IMPLEMENTED_ACTIONS: tuple[ActionSpec, ...] = (
         ActionRisk.PUBLISH,
         CapabilityState.IMPLEMENTED,
         "http_api",
-        description="设置可查看成绩的班级及附加可见项；执行前必须确认，执行后重新读取核验。",
+        description="设置可查看成绩的班级及附加可见项；执行前核对已有授权，执行后重新读取核验。",
         aliases=("开放成绩", "关闭成绩", "设置成绩可见性"),
     ),
     ActionSpec(
@@ -2913,7 +2913,7 @@ IMPLEMENTED_ACTIONS: tuple[ActionSpec, ...] = (
         ActionRisk.PUBLISH,
         CapabilityState.IMPLEMENTED,
         "http_api",
-        description="设置或清除单个学生的综合成绩覆盖值；执行前必须确认并在执行后重新读取。",
+        description="设置或清除单个学生的综合成绩覆盖值；执行前核对已有授权并在执行后重新读取。",
         aliases=("修改综合成绩", "覆盖成绩", "恢复自动成绩"),
     ),
     ActionSpec(
@@ -2945,7 +2945,7 @@ IMPLEMENTED_ACTIONS: tuple[ActionSpec, ...] = (
         ActionRisk.PUBLISH,
         CapabilityState.IMPLEMENTED,
         "http_api",
-        description="向指定异常学习学生发送标题和正文；发送前必须确认。",
+        description="向指定异常学习学生发送标题和正文；发送前核对已有授权。",
         aliases=("异常提醒", "提醒异常学生", "发送学习提醒"),
     ),
     ActionSpec(
@@ -2955,7 +2955,7 @@ IMPLEMENTED_ACTIONS: tuple[ActionSpec, ...] = (
         ActionRisk.DELETE,
         CapabilityState.IMPLEMENTED,
         "http_api",
-        description="清除指定学生可清除的异常记录；执行前必须确认，执行后重新读取核验。",
+        description="清除指定学生可清除的异常记录；执行前核对已有授权，执行后重新读取核验。",
         aliases=("清除异常", "清除学习异常", "删除异常记录"),
     ),
     ActionSpec(
@@ -5022,7 +5022,7 @@ IMPLEMENTED_ACTIONS: tuple[ActionSpec, ...] = (
         ActionRisk.DELETE,
         CapabilityState.IMPLEMENTED,
         "http_api",
-        description="永久删除指定作业题目；执行前必须确认，并通过编辑器目录回读核验。",
+        description="永久删除指定作业题目；执行前核对已有授权，并通过编辑器目录回读核验。",
         aliases=("永久删除作业题目", "删作业题"),
     ),
     ActionSpec(
@@ -5064,7 +5064,7 @@ IMPLEMENTED_ACTIONS: tuple[ActionSpec, ...] = (
         ActionRisk.DELETE,
         CapabilityState.IMPLEMENTED,
         "http_api",
-        description="永久删除指定作业草稿；执行前必须确认，执行后通过草稿列表核验。",
+        description="永久删除指定作业草稿；执行前核对已有授权，执行后通过草稿列表核验。",
         aliases=("永久删除作业草稿", "清除作业草稿"),
     ),
     ActionSpec(
@@ -5075,7 +5075,7 @@ IMPLEMENTED_ACTIONS: tuple[ActionSpec, ...] = (
         CapabilityState.IMPLEMENTED,
         "http_api",
         description=(
-            "将作业库中的题目型作业发放到一个或多个班级；执行前必须确认，并逐班回读核验。"
+            "将作业库中的题目型作业发放到一个或多个班级；执行前核对已有授权，并逐班回读核验。"
             "支持 ai_review（主观题 AI 批阅）与 ai_auto_mark_score"
             "（无需教师确认自动采用 AI 分数）。"
         ),
@@ -5149,7 +5149,7 @@ IMPLEMENTED_ACTIONS: tuple[ActionSpec, ...] = (
         CapabilityState.IMPLEMENTED,
         "http_api",
         live_verified=True,
-        description="按题号为学生考试答卷的主观题设置分数并提交批阅，客观题保留平台自动分；执行前必须确认，提交后重读答卷逐题核验。",
+        description="按题号为学生考试答卷的主观题设置分数并提交批阅，客观题保留平台自动分；执行前核对已有授权，提交后重读答卷逐题核验。",
         aliases=("考试评分", "考试批阅", "阅卷", "考试给分"),
     ),
     ActionSpec(
@@ -5159,7 +5159,7 @@ IMPLEMENTED_ACTIONS: tuple[ActionSpec, ...] = (
         ActionRisk.PUBLISH,
         CapabilityState.IMPLEMENTED,
         "http_api",
-        description="为指定学生提交作业分数；执行前必须确认，提交后重新读取核验。",
+        description="为指定学生提交作业分数；执行前核对已有授权，提交后重新读取核验。",
         aliases=("给分", "提交分数", "评分"),
     ),
     ActionSpec(
@@ -5214,7 +5214,7 @@ IMPLEMENTED_ACTIONS: tuple[ActionSpec, ...] = (
         CapabilityState.IMPLEMENTED,
         "http_api",
         live_verified=True,
-        description="创建定时发送通知；执行前必须确认，保存后核验准确的发送时间。",
+        description="创建定时通知，可通过 attachment_files 新增附件并逐项核验。保存后核对班级及发送时间。",
         aliases=("定时发送通知", "预约发布通知"),
     ),
     ActionSpec(
@@ -5225,7 +5225,7 @@ IMPLEMENTED_ACTIONS: tuple[ActionSpec, ...] = (
         CapabilityState.IMPLEMENTED,
         "http_api",
         live_verified=True,
-        description="删除指定通知草稿；执行前必须确认，删除后重新读取核验。",
+        description="删除指定通知草稿；执行前核对已有授权，删除后重新读取核验。",
         aliases=("删除通知草稿", "清除通知草稿"),
     ),
     ActionSpec(
@@ -5235,7 +5235,7 @@ IMPLEMENTED_ACTIONS: tuple[ActionSpec, ...] = (
         ActionRisk.PUBLISH,
         CapabilityState.IMPLEMENTED,
         "http_api",
-        description="向一个或多个课程班级发送通知，可通过 attachment_files 附带本地 PDF 等文件。确认后上传，先核对草稿，再定时发送并逐班核验附件。",
+        description="向一个或多个班级发送通知，可通过 attachment_files 附带本地文件。按班级核验新增通知和附件。",
         aliases=("发送通知", "发布通知", "新建通知"),
     ),
     ActionSpec(
@@ -5245,7 +5245,7 @@ IMPLEMENTED_ACTIONS: tuple[ActionSpec, ...] = (
         ActionRisk.PUBLISH,
         CapabilityState.IMPLEMENTED,
         "http_api",
-        description="修改既有通知的标题和正文并保留附件；执行前必须确认。",
+        description="修改既有通知的标题和正文并保留附件；执行前核对已有授权。",
         aliases=("编辑通知", "修改通知"),
     ),
     ActionSpec(
@@ -5255,7 +5255,7 @@ IMPLEMENTED_ACTIONS: tuple[ActionSpec, ...] = (
         ActionRisk.PUBLISH,
         CapabilityState.IMPLEMENTED,
         "http_api",
-        description="置顶或取消置顶课程通知；执行前必须确认，执行后重新读取核验。",
+        description="置顶或取消置顶课程通知；执行前核对已有授权，执行后重新读取核验。",
         aliases=("置顶通知", "取消置顶"),
     ),
     ActionSpec(
@@ -5265,7 +5265,7 @@ IMPLEMENTED_ACTIONS: tuple[ActionSpec, ...] = (
         ActionRisk.DELETE,
         CapabilityState.IMPLEMENTED,
         "http_api",
-        description="撤回已发送通知使其不再显示在接收者列表；执行前必须确认。",
+        description="撤回已发送通知使其不再显示在接收者列表；执行前核对已有授权。",
         aliases=("撤回通知",),
     ),
     ActionSpec(
@@ -5275,7 +5275,7 @@ IMPLEMENTED_ACTIONS: tuple[ActionSpec, ...] = (
         ActionRisk.DELETE,
         CapabilityState.IMPLEMENTED,
         "http_api",
-        description="删除指定课程通知；执行前必须确认，执行后重新读取核验。",
+        description="删除指定课程通知；执行前核对已有授权，执行后重新读取核验。",
         aliases=("删除通知",),
     ),
     ActionSpec(
@@ -5391,7 +5391,7 @@ IMPLEMENTED_ACTIONS: tuple[ActionSpec, ...] = (
         ActionRisk.DELETE,
         CapabilityState.IMPLEMENTED,
         "http_api",
-        description="永久删除试卷中的指定题目；执行前必须确认，执行后刷新编辑器核验。",
+        description="永久删除试卷中的指定题目；执行前核对已有授权，执行后刷新编辑器核验。",
         aliases=("移除试卷题目", "删除考试题"),
     ),
     ActionSpec(
@@ -5431,7 +5431,7 @@ IMPLEMENTED_ACTIONS: tuple[ActionSpec, ...] = (
         ActionRisk.DELETE,
         CapabilityState.IMPLEMENTED,
         "http_api",
-        description="永久删除指定题型及其在试卷中的全部题目；执行前必须确认并在执行后核验。",
+        description="永久删除指定题型及其在试卷中的全部题目；执行前核对已有授权并在执行后核验。",
         aliases=("移除试卷题型", "删除整类试题"),
     ),
     ActionSpec(
@@ -5481,7 +5481,7 @@ IMPLEMENTED_ACTIONS: tuple[ActionSpec, ...] = (
         ActionRisk.DELETE,
         CapabilityState.IMPLEMENTED,
         "http_api",
-        description="将试卷移入回收站；执行前必须确认，执行后核验其不再位于活动试卷库。",
+        description="将试卷移入回收站；执行前核对已有授权，执行后核验其不再位于活动试卷库。",
         aliases=("移除试卷", "试卷移到回收站"),
     ),
     ActionSpec(
@@ -5521,7 +5521,7 @@ IMPLEMENTED_ACTIONS: tuple[ActionSpec, ...] = (
         ActionRisk.DELETE,
         CapabilityState.IMPLEMENTED,
         "http_api",
-        description="将试卷库文件夹移入回收站；执行前必须确认并在刷新后核验。",
+        description="将试卷库文件夹移入回收站；执行前核对已有授权并在刷新后核验。",
         aliases=("删除试卷文件夹", "试卷目录移到回收站"),
     ),
     ActionSpec(
@@ -5689,7 +5689,7 @@ IMPLEMENTED_ACTIONS: tuple[ActionSpec, ...] = (
         ActionRisk.PUBLISH,
         CapabilityState.IMPLEMENTED,
         "http_api",
-        description="设置题库标签并同步修改引用题目的作业和考试；执行前必须确认。",
+        description="设置题库标签并同步修改引用题目的作业和考试；执行前核对已有授权。",
         aliases=("同步题目标签到作业考试",),
     ),
     ActionSpec(
@@ -5750,7 +5750,7 @@ IMPLEMENTED_ACTIONS: tuple[ActionSpec, ...] = (
         ActionRisk.PUBLISH,
         CapabilityState.IMPLEMENTED,
         "http_api",
-        description="设置知识点并同步修改引用题目的作业和考试；执行前必须确认。",
+        description="设置知识点并同步修改引用题目的作业和考试；执行前核对已有授权。",
         aliases=("同步题目知识点到作业考试",),
     ),
     ActionSpec(

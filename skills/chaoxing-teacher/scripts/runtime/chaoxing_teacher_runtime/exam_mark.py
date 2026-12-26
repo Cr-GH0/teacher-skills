@@ -7,11 +7,12 @@ query parameters the page appends. Verifies by re-reading the answer sheet.
 """
 from __future__ import annotations
 
-from decimal import Decimal, ROUND_HALF_UP
+from collections import Counter
+from decimal import Decimal, InvalidOperation
 from html import unescape
 from html.parser import HTMLParser
 from typing import Any
-from urllib.parse import urlencode, urljoin
+from urllib.parse import parse_qs, urlencode, urljoin, urlsplit
 
 import requests
 
@@ -83,14 +84,70 @@ def _fmt(value: Decimal) -> str:
     return text
 
 
+def _number(raw: Any, label: str) -> Decimal:
+    try:
+        value = Decimal(str(raw))
+    except InvalidOperation as exc:
+        raise ChaoxingAPIError(f"invalid {label}") from exc
+    if not value.is_finite() or value < 0:
+        raise ChaoxingAPIError(f"invalid {label}")
+    return value
+
+
+def _questions(sheet: dict, answer_id: str, course: dict, clazz: dict, exam: dict) -> dict:
+    if not answer_id or str(sheet.get("answer_id") or "") != answer_id:
+        raise ChaoxingAPIError("answer ID differs from selected submission")
+    for key, source in (("course_id", course), ("clazz_id", clazz), ("exam_id", exam)):
+        if sheet.get(key) and source.get(key) and str(sheet[key]) != str(source[key]):
+            raise ChaoxingAPIError(f"answer sheet {key} differs from selection")
+    questions = sheet["questions"]
+    by_index = {str(q["index"]): q for q in questions}
+    ids = {q.get("question_id") for q in questions}
+    if not all(ids) or len(ids) != len(questions) or len(by_index) != len(questions):
+        raise ChaoxingAPIError("missing or ambiguous question identity")
+    return by_index
+
+
+def _check_readback(after: dict, answer_id: str, course: dict, clazz: dict, exam: dict,
+                    questions: dict, scores: dict, comments: dict, total: Decimal) -> None:
+    row = after["submission"]
+    if str(row.get("answer_id") or "") != answer_id:
+        raise ChaoxingAPIError("re-read a different exam submission")
+    current = _questions(after["answer_sheet"], answer_id, course, clazz, exam)
+    if questions.keys() != current.keys():
+        raise ChaoxingAPIError("question list changed after marking")
+    mismatches = []
+    for index, question in questions.items():
+        saved = current[index]
+        qid = question["question_id"]
+        if saved.get("question_id") != qid:
+            mismatches.append(f"question ID {index}")
+        if _number(saved.get("score"), f"score {index}") != scores[qid]:
+            mismatches.append(f"score {index}")
+        if index in comments and saved.get("teacher_comment") != comments[index]:
+            mismatches.append(f"comment {index}")
+    if _number(row.get("score"), "total") != total:
+        mismatches.append("total")
+    status = row.get("status_label")
+    if status not in ("已完成", "已批阅") and (status or str(row.get("status_code")) != "3"):
+        mismatches.append("marking status")
+    if mismatches:
+        raise ChaoxingAPIError(f"exam marking returned but re-read differs: {mismatches}")
+
+
 def set_exam_scores(api, course: dict[str, Any], clazz: dict[str, Any], exam_query: str,
                     submission_query: str, scores: dict[str, Any], comments: dict[str, Any] | None = None,
                     dry_run: bool = False) -> dict[str, Any]:
     """scores: {question_index(str/int): score}. Only subjective questions should be given."""
-    if not scores:
+    if not isinstance(scores, dict) or not scores:
         raise ChaoxingAPIError("scores must map question index to score")
+    if comments is not None and not isinstance(comments, dict):
+        raise ChaoxingAPIError("comments must map question index to text")
     listing = api.list_exam_submissions(course, clazz, exam_query, state=1, status=-1)
     submission = resolve_exam_submission(listing["submissions"], submission_query)
+    answer_id = str(submission.get("answer_id") or "")
+    if not answer_id or answer_id != str(submission_query).strip():
+        raise ChaoxingAPIError("selected answer ID does not match requested submission")
     review_url = str(submission.get("review_url") or "")
     if not review_url:
         raise ChaoxingAPIError("selected exam submission has no review URL")
@@ -105,54 +162,74 @@ def set_exam_scores(api, course: dict[str, Any], clazz: dict[str, Any], exam_que
         raise ChaoxingAPIError("exam marking page was redirected to login")
     html = api._decode(page)
     sheet = parse_exam_answer_sheet(html)
-    by_index = {str(q["index"]): q for q in sheet["questions"]}
+    by_index = _questions(sheet, answer_id, course, clazz, listing["exam"])
 
     parser = _FormParser("submitMarking")
     parser.feed(html)
-    if not parser.action or "submitmark" not in parser.action:
+    action = urljoin(MOOC2_BASE_URL, unescape(parser.action))
+    target = urlsplit(action)
+    base = urlsplit(MOOC2_BASE_URL)
+    if ("submitmark" not in target.path.lower() or target.fragment
+            or (target.scheme, target.netloc) != (base.scheme, base.netloc)):
         raise ChaoxingAPIError("exam marking form was not found on the page")
     fields = parser.fields
+    identities = [value for key, value in fields if key == "answerId"]
+    if "answerId" in parser.ids:
+        identities.append(parser.ids["answerId"])
+    for key, values in parse_qs(target.query, keep_blank_values=True).items():
+        if key in ("answerId", "id"):
+            identities.extend(values)
+    if any(value != answer_id for value in identities):
+        raise ChaoxingAPIError("form answer ID differs from selected submission")
 
-    def set_field(name: str, value: str) -> None:
-        nonlocal fields
-        found = False
-        out = []
-        for k, v in fields:
-            if k == name:
-                if not found:
-                    out.append((k, value))
-                    found = True
-                continue
-            out.append((k, v))
-        if not found:
-            out.append((name, value))
-        fields = out
+    counts = Counter(k for k, v in fields if k.startswith("score") and k[5:].isdigit())
+    expected = {"score" + q["question_id"] for q in by_index.values()}
+    if counts.keys() != expected or any(n != 1 for n in counts.values()):
+        raise ChaoxingAPIError("score fields do not uniquely match the answer sheet")
 
-    applied = []
-    for idx, raw in scores.items():
+    def editable(idx):
         q = by_index.get(str(idx))
         if q is None:
             raise ChaoxingAPIError(f"question index {idx} not found on answer sheet")
-        val = Decimal(str(raw)).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
-        full = Decimal(str(q.get("full_score") or "0"))
-        if val < 0 or val > full:
-            raise ChaoxingAPIError(f"score {val} for question {idx} outside 0..{full}")
-        set_field("score" + q["question_id"], _fmt(val))
+        kind = q["question_type"]
+        code = q["question_type_code"]
+        if (q["score_readonly"] or code in {"0", "1", "2", "3", "13", "24"}
+                or kind in {"单选题", "多选题", "填空题", "判断题", "排序题", "选词填空"}
+                or (not kind and code not in {"4", "26"})):
+            raise ChaoxingAPIError(f"question {idx} is not an editable subjective question")
+        return q
+
+    applied = []
+    changes = {}
+    for idx, raw in scores.items():
+        q = editable(idx)
+        val = _number(raw, f"score {idx}")
+        full = _number(q["full_score"], f"full score {idx}")
+        if val > full or val.as_tuple().exponent < -1:
+            raise ChaoxingAPIError(f"score {idx} must be within 0..{full} with at most one decimal")
+        changes["score" + q["question_id"]] = _fmt(val)
         applied.append({"index": q["index"], "question_id": q["question_id"], "full_score": str(full),
                         "previous": q.get("score", ""), "score": _fmt(val)})
+    requested_comments = {}
     for idx, text in (comments or {}).items():
-        q = by_index.get(str(idx))
-        if q is not None and text:
-            set_field("teacherContent" + q["question_id"], str(text))
+        q = editable(idx)
+        if not isinstance(text, str):
+            raise ChaoxingAPIError(f"comment {idx} must be text")
+        requested_comments[str(idx)] = text
+        changes["teacherContent" + q["question_id"]] = text
 
-    total = Decimal("0")
-    for k, v in fields:
-        if k.startswith("score") and k[5:].isdigit():
-            try:
-                total += Decimal(v) if v.strip() else Decimal("0")
-            except Exception:
-                pass
-    total = total.quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
+    field_values = dict(fields)
+    final_scores = {}
+    for idx, q in by_index.items():
+        qid = q["question_id"]
+        name = "score" + qid
+        value = _number(changes.get(name, field_values[name]), f"score {idx}")
+        if value > _number(q["full_score"], f"full score {idx}"):
+            raise ChaoxingAPIError(f"score {idx} exceeds full score")
+        final_scores[qid] = value
+    total = sum(final_scores.values(), Decimal("0"))
+    if sheet["exam_full_score"] and total > _number(sheet["exam_full_score"], "exam full score"):
+        raise ChaoxingAPIError("sum of question scores exceeds exam full score")
 
     ids = parser.ids
     params = {
@@ -171,10 +248,10 @@ def set_exam_scores(api, course: dict[str, Any], clazz: dict[str, Any], exam_que
         "allowAnnotationRedoDownload": ids.get("allowAnnotationRedoDownload", "1") or "1",
         "from": ids.get("from", "list"),
     }
-    set_field("sumScore", _fmt(total))
-    set_field("submitType", "0")
-    set_field("markStyle", "0")
-    url = urljoin(MOOC2_BASE_URL, unescape(parser.action)) + "&" + urlencode(params)
+    changes.update(sumScore=_fmt(total), submitType="0", markStyle="0")
+    fields = [(key, value) for key, value in fields if key not in changes]
+    fields.extend(changes.items())
+    url = action + ("&" if target.query else "?") + urlencode(params)
     result: dict[str, Any] = {
         "course_id": course["course_id"], "clazz_id": clazz["clazz_id"], "clazz_name": clazz["clazz_name"],
         "exam": listing["exam"], "submission": {k: submission.get(k) for k in ("answer_id", "student_name", "student_no", "score")},
@@ -192,25 +269,16 @@ def set_exam_scores(api, course: dict[str, Any], clazz: dict[str, Any], exam_que
         reply = resp.json()
     except (requests.RequestException, ValueError) as exc:
         raise ChaoxingAPIError(f"exam marking submit failed: {exc}") from exc
-    if str(reply.get("status")) == "error":
+    if not isinstance(reply, dict):
+        raise ChaoxingAPIError("unexpected exam marking response")
+    if str(reply.get("status")).lower() in ("error", "false", "failed", "fail"):
         raise ChaoxingAPIError(f"exam marking rejected: {reply.get('msg')}")
     result["api_result"] = {k: reply.get(k) for k in ("status", "msg", "answerStatus")}
 
-    # verify
-    after = api.read_exam_submission(course, clazz, exam_query, str(submission["answer_id"]))
-    after_by_index = {str(q["index"]): q for q in after["answer_sheet"]["questions"]}
-    mismatches = []
-    for a in applied:
-        got = after_by_index.get(str(a["index"]), {}).get("score", "")
-        try:
-            ok = Decimal(str(got)) == Decimal(a["score"])
-        except Exception:
-            ok = False
-        if not ok:
-            mismatches.append({"index": a["index"], "expected": a["score"], "got": got})
+    after = api.read_exam_submission(course, clazz, exam_query, answer_id)
+    _check_readback(after, answer_id, course, clazz, listing["exam"], by_index,
+                    final_scores, requested_comments, total)
     result["after_score"] = after["submission"].get("score")
-    result["after_status"] = after["submission"].get("status_label")
-    if mismatches:
-        raise ChaoxingAPIError(f"exam marking returned but re-read differs: {mismatches}")
-    result["verification"] = "every requested question score matched a fresh answer-sheet read"
+    result["after_status"] = after["submission"].get("status_label") or after["submission"].get("status_code")
+    result["verification"] = "answer, question IDs, scores, requested comments, total and status matched"
     return result

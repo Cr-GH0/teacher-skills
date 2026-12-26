@@ -371,7 +371,8 @@ def _activate_profile(data_dir: Path, profile_id: str, username: str, account_na
             "updated_at": datetime.now(UTC).isoformat(timespec="seconds"),
         },
     )
-    _write_json_atomic(_active_profile_file(data_dir), {"profile_id": profile_id})
+    with _data_lock(data_dir):
+        _write_json_atomic(_active_profile_file(data_dir), {"profile_id": profile_id})
 
 
 def _ensure_dependencies() -> None:
@@ -461,11 +462,18 @@ def _read_payload(input_json: str | None = None) -> dict[str, Any]:
 
 
 def _emit(payload: Any, secrets: tuple[str, ...] = ()) -> None:
-    rendered = json.dumps(payload, ensure_ascii=False, indent=2, default=str)
-    for secret in secrets:
-        if secret:
-            rendered = rendered.replace(secret, "[未回显]")
-    print(rendered)
+    def clean(value: Any) -> Any:
+        if isinstance(value, dict):
+            return {key: clean(item) for key, item in value.items()}
+        if isinstance(value, (tuple, list)):
+            return [clean(item) for item in value]
+        if isinstance(value, str):
+            for secret in secrets:
+                if secret:
+                    value = value.replace(secret, "[未回显]")
+        return value
+
+    print(json.dumps(clean(payload) if secrets else payload, ensure_ascii=False, indent=2, default=str))
 
 
 def _is_teacher_action(action: str) -> bool:
@@ -603,12 +611,8 @@ def _action_hint_score(query: str, action_id: str) -> tuple[int, list[str]]:
     return score, matched
 
 
-def _known_intent_gap(
-    _domain: str,
-    _operation_terms: list[str],
-    _keywords: list[str],
-) -> dict[str, Any] | None:
-    return None
+def _unavailable(action: Any) -> dict[str, str]:
+    return {"code": "not_implemented", "message": f"当前版本尚未实现 {action.name}。"}
 
 
 def _catalog_match_score(query: str, entry: dict[str, Any]) -> tuple[int, list[str]]:
@@ -812,15 +816,45 @@ def _selectable_actions(context: dict[str, Any]) -> list[Any]:
     ]
 
 
-def _action_command_adapters(context: dict[str, Any], action_id: str) -> list[dict[str, Any]]:
+def _adapter_source_digest() -> str:
+    source = Path(__file__).parent / "runtime" / "chaoxing_teacher_runtime" / "cli.py"
+    return hashlib.sha256(source.read_text(encoding="utf-8").encode()).hexdigest()
+
+
+def _build_adapter_index(context: dict[str, Any]) -> dict[str, Any]:
     subparsers, choices = _subcommands(_cli_parser(context))
-    action_hints = _command_action_hints(context)
-    result = []
-    for command, actions in action_hints.items():
-        if command in choices and any(action.get("name") == action_id for action in actions):
-            description = _command_description(subparsers, command, choices[command])
-            result.append({"command_id": command, "arguments": description["arguments"]})
-    return result
+    commands: dict[str, list[str]] = {}
+    arguments = {}
+    schemas = {}
+    for command, actions in sorted(_command_action_hints(context).items()):
+        if command in choices and actions:
+            params = _command_description(subparsers, command, choices[command])["arguments"]
+            arguments[command] = [
+                schemas.setdefault(json.dumps(param, sort_keys=True), len(schemas))
+                for param in params
+            ]
+            for action in actions:
+                commands.setdefault(action["name"], []).append(command)
+    return {"source": _adapter_source_digest(), "commands": commands,
+            "arguments": arguments, "schemas": [json.loads(item) for item in schemas]}
+
+
+def _action_command_adapters(context: dict[str, Any], action_id: str) -> list[dict[str, Any]]:
+    # The packaged index avoids constructing the CLI parser and its AST on every invocation.
+    if "_adapter_index" not in context:
+        path = Path(__file__).with_name("command_adapters.json")
+        try:
+            index = json.loads(path.read_bytes())
+            if index["source"] != _adapter_source_digest() or "schemas" not in index:
+                index = _build_adapter_index(context)
+        except (OSError, ValueError, KeyError, TypeError):
+            index = _build_adapter_index(context)
+        context["_adapter_index"] = index
+    index = context["_adapter_index"]
+    return [
+        {"command_id": name, "arguments": [index["schemas"][n] for n in index["arguments"][name]]}
+        for name in index["commands"].get(action_id, [])
+    ]
 
 
 def _domains(context: dict[str, Any], query: str, offset: int, limit: int) -> dict[str, Any]:
@@ -956,6 +990,7 @@ def _intent(context: dict[str, Any], payload: dict[str, Any]) -> dict[str, Any]:
         if action.state.value != "implemented":
             return {
                 "status": "not_implemented",
+                "known_gap": _unavailable(action),
                 "protocol_version": PROTOCOL_VERSION,
                 "intent": normalized,
                 "action": action.to_dict(),
@@ -997,15 +1032,6 @@ def _intent(context: dict[str, Any], payload: dict[str, Any]) -> dict[str, Any]:
         domain_actions = [item for item in domain_actions if item.state.value == "implemented"]
 
     structured_terms = [*operation_terms, *keywords]
-    known_gap = _known_intent_gap(domain, operation_terms, keywords)
-    if known_gap is not None:
-        return {
-            "status": "not_implemented",
-            "protocol_version": PROTOCOL_VERSION,
-            "intent": normalized,
-            "known_gap": known_gap,
-        }
-
     structured_query = " ".join(structured_terms)
     ranked: list[tuple[int, dict[str, Any]]] = []
     for action in domain_actions:
@@ -1185,7 +1211,10 @@ async def _session(context: dict[str, Any]) -> dict[str, Any]:
     cookie = context["settings"].cookie_file
     if cookie is None or not cookie.is_file():
         return _login_required()
-    return await _check_session(context)
+    result = await _check_session(context)
+    if result.get("status") == "ok":
+        context["_session_verified"] = (cookie.stat(), time.monotonic())
+    return result
 
 
 async def _check_session(context: dict[str, Any]) -> dict[str, Any]:
@@ -1204,7 +1233,13 @@ async def _check_session(context: dict[str, Any]) -> dict[str, Any]:
     return {**result, "account": context.get("account", {})}
 
 
-async def _login_requirement(context: dict[str, Any]) -> dict[str, Any] | None:
+async def _login_requirement(context: dict[str, Any], *, fresh: bool = False) -> dict[str, Any] | None:
+    # Reuse an immediately preceding check once within this locked invocation only.
+    previous = context.pop("_session_verified", None)
+    if previous and not fresh and time.monotonic() - previous[1] < 5:
+        cookie = context["settings"].cookie_file
+        if cookie.is_file() and cookie.stat() == previous[0]:
+            return None
     result = await _check_session(context)
     return None if result.get("status") == "ok" else result
 
@@ -1219,8 +1254,9 @@ def _logout(data_dir: Path, profile_id: str | None) -> dict[str, Any]:
         profile.rmdir()
     except OSError:
         pass
-    if _active_profile_id(data_dir) == profile_id:
-        _active_profile_file(data_dir).unlink(missing_ok=True)
+    with _data_lock(data_dir):
+        if _active_profile_id(data_dir) == profile_id:
+            _active_profile_file(data_dir).unlink(missing_ok=True)
     return {"status": "ok", "logged_out": True, "profile_id": profile_id}
 
 
@@ -1280,14 +1316,15 @@ async def _execute_action(context: dict[str, Any], payload: dict[str, Any]) -> d
     if capability is not None and capability.state.value != "implemented":
         return {
             "status": "not_implemented",
+            "known_gap": _unavailable(capability),
             "protocol_version": PROTOCOL_VERSION,
             "action": action,
             "capability": capability.to_dict(),
         }
-    login_required = await _login_requirement(context)
+    token = str(payload.get("confirmation_token") or "").strip() or None
+    login_required = await _login_requirement(context, fresh=bool(token))
     if login_required is not None:
         return login_required
-    token = str(payload.get("confirmation_token") or "").strip() or None
     result = await context["runtime"].execute(action, parameters, token)
     rendered = _attach_account(result, context)
     if capability is not None:
@@ -1334,8 +1371,18 @@ def _login_payload(args: argparse.Namespace) -> dict[str, Any]:
     }
 
 
-def _doctor(context: dict[str, Any]) -> dict[str, Any]:
-    settings = context["settings"]
+def _diagnostic_directory() -> Path:
+    # Read-only approximation. A write probe could itself create an unwanted session directory.
+    for path in _data_dir_candidates():
+        parent = next((p for p in (path, *path.parents) if p.exists()), None)
+        if parent and parent.is_dir() and os.access(parent, os.W_OK | os.X_OK):
+            return path
+    return _default_data_dir()
+
+
+def _doctor(directory: Path, profile_id: str | None) -> dict[str, Any]:
+    _ensure_dependencies()
+    cookie = _profile_dir(directory, profile_id) / "cookies.json" if profile_id else None
     return {
         "status": "ok",
         "protocol_version": PROTOCOL_VERSION,
@@ -1348,11 +1395,12 @@ def _doctor(context: dict[str, Any]) -> dict[str, Any]:
         "natural_language_path": "structured_intent_to_typed_action",
         "dependencies": "bundled_offline",
         "bundled_dependencies": list(BUNDLED_DEPENDENCIES),
-        "session_exists": bool(settings.cookie_file and settings.cookie_file.exists()),
-        "data_directory": str(context["data_dir"]),
+        "session_exists": bool(cookie and cookie.is_file()),
+        "data_directory": str(directory),
         "preferred_data_directory": str(_default_data_dir()),
-        "using_storage_fallback": context["data_dir"] != _default_data_dir(),
-        "active_account": context.get("account", {}),
+        "using_storage_fallback": directory != _default_data_dir(),
+        "storage_check": "read_only_estimate",
+        "active_account": _account_metadata(directory, profile_id),
     }
 
 
@@ -1377,9 +1425,8 @@ def main(argv: list[str] | None = None) -> int:
             "plan",
         }
         if args.operation == "doctor":
-            directory = _default_data_dir()
-            profile = _target_profile(directory, args.account)
-            result = _doctor(_load_runtime(directory, profile))
+            directory = _diagnostic_directory()
+            result = _doctor(directory, _target_profile(directory, args.account))
         elif args.operation in stateless:
             context = _catalog_context()
             if args.operation == "catalog":
@@ -1396,17 +1443,20 @@ def main(argv: list[str] | None = None) -> int:
                 result = _plan(context, str(payload.get("request") or ""))
         else:
             data_dir = _writable_data_dir()
-            with _data_lock(data_dir):
-                active_profile = (
-                    None if args.operation == "login" else _target_profile(data_dir, args.account)
-                )
+            if args.operation == "login":
+                username = str(payload.get("username") or "").strip()
+                active_profile = _profile_id(username)
+                expected = args.account if args.account is not None else _semester_account()
+                if expected is not None and active_profile != _profile_id(expected):
+                    raise RunnerError("登录账号与本次目标不一致，请核实指定账号。")
+            else:
+                # Resolve the target once. Never follow a concurrent switch to a different account.
+                active_profile = _target_profile(data_dir, args.account)
+            lock = (_data_lock(_profile_dir(data_dir, active_profile))
+                    if active_profile else contextlib.nullcontext())
+            with lock:
                 if args.operation == "login":
-                    username = str(payload.get("username") or "").strip()
-                    profile_id = _profile_id(username)
-                    expected = args.account if args.account is not None else _semester_account()
-                    if expected is not None and profile_id != _profile_id(expected):
-                        raise RunnerError("登录账号与本次目标不一致，请核实指定账号。")
-                    context = _load_runtime(data_dir, profile_id)
+                    context = _load_runtime(data_dir, active_profile)
                     result = asyncio.run(_login(context, payload))
                 elif args.operation == "logout":
                     result = _logout(data_dir, active_profile)

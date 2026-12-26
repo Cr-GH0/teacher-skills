@@ -547,3 +547,8 @@ async def test_mcp_capability_tool_returns_structured_result() -> None:
         result = await client.call_tool("chaoxing_capabilities", {})
     assert result.structured_content["status"] == "ok"
     assert result.structured_content["action"] == "capabilities.list"
+
+
+def test_mcp_reuses_existing_authorization():
+    assert "Reuse matching authorization" in mcp.instructions
+    assert "only after the user confirms" not in mcp.instructions

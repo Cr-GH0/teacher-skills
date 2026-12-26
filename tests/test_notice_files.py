@@ -1,6 +1,8 @@
 """Offline contract tests for the standalone skill. No cookies or live recipients."""
 
 import asyncio
+from email.parser import BytesParser
+from email.policy import default
 import json
 import sys
 import tempfile
@@ -14,7 +16,9 @@ sys.path[:0] = [str(scripts / "runtime"), str(scripts / "vendor")]
 from chaoxing_teacher_runtime import api
 from chaoxing_teacher_runtime.approval import ConfirmationError
 from chaoxing_teacher_runtime.config import Settings
-from chaoxing_teacher_runtime.notice_files import verify_files, NoticeFileError
+from chaoxing_teacher_runtime.notice_files import (
+    FileUpload, NoticeFileError, duplicate_draft, verify_files,
+)
 from chaoxing_teacher_runtime.runtime import ActionRuntime, ActionRuntimeError
 
 
@@ -61,10 +65,20 @@ class NoticeFiles(unittest.TestCase):
             self.addCleanup(obj.stop)
 
     def post(self, url, **kwargs):
-        if "files" in kwargs:
-            name, fh, mime = kwargs["files"]["file"]
-            data = fh.read()
-            self.assertEqual(mime, "application/pdf")
+        if isinstance(kwargs["data"], FileUpload):
+            body = kwargs["data"]
+            self.assertNotIn("files", kwargs)
+            mime = kwargs["headers"]["Content-Type"]
+            raw = b"".join(body)
+            self.assertEqual(len(raw), len(body))
+            msg = BytesParser(policy=default).parsebytes(
+                f"Content-Type: {mime}\r\n\r\n".encode() + raw
+            )
+            source, part = msg.iter_parts()
+            self.assertEqual(source.get_content(), "1")
+            self.assertEqual(part.get_content_type(), "application/pdf")
+            name = part.get_filename()
+            data = part.get_payload(decode=True)
             self.assertEqual(data, (self.pdf.parent / name).read_bytes())
             oid = "obj" + str(len(self.disk))
             self.disk[oid] = dict(name=name, resource_id="id"+oid, object_id=oid, is_file=True,
@@ -90,7 +104,7 @@ class NoticeFiles(unittest.TestCase):
         self.reads.append(cid)
         row = {"title": "通知", "content": "正文", "idCode": "old"}
         values = [row]
-        if self.draft and self.draft["sendTime"]:
+        if self.draft and self.draft.get("sendTime"):
             row["attachment"] = self.draft["attachment"]
             if not (cid == "2" and self.hide_second):
                 values.append(dict(row, idCode="new"+cid))
@@ -169,7 +183,7 @@ class NoticeFiles(unittest.TestCase):
         self.params.pop("attachment_files")
         self.client.send_notice = Mock(return_value={"verification": "ok"})
         self.run_action(self.run_action()["confirmation"]["token"])
-        self.assertNotIn("attachment_manifest", self.client.send_notice.call_args.kwargs)
+        self.assertNotIn("attachment_paths", self.client.send_notice.call_args.kwargs)
 
     def test_cloud_file_missing(self):
         self.client._find_active_cloud_disk_item_by_object_id.side_effect = lambda *a, **kw: None
@@ -177,12 +191,117 @@ class NoticeFiles(unittest.TestCase):
             self.run_action(self.confirm())
         self.assertFalse(self.sent)
 
-    def test_existing_draft_blocks_upload(self):
-        self.client.list_notice_drafts.side_effect = None
-        self.client.list_notice_drafts.return_value = {"drafts": [{"title": "通知"}]}
-        with self.assertRaisesRegex(ActionRuntimeError, "同名草稿"):
-            self.run_action(self.confirm())
+    def test_unrelated_draft_does_not_block_upload(self):
+        old = {"id": "1000", "uuid": "other", "title": "通知", "content": "其他"}
+        self.draft = old
+        self.assertEqual(self.run_action(self.confirm())["status"], "ok")
+        self.assertEqual(len(self.sent), 2)
+
+    def test_duplicate_compares_complete_target(self):
+        self.run_action(self.confirm())
+        draft = self.drafts(None)["drafts"][0]
+        files = draft["attachments"]
+        ids = ["1", "2"]
+        when = draft["send_time"]
+        self.assertTrue(duplicate_draft(draft, "通知", "正文", ids, files, when))
+        for key, value in (("content", "另一通知"), ("recipients", []), ("send_time", when+1),
+                           ("attachments", []), ("send_time", None)):
+            self.assertFalse(duplicate_draft(dict(draft, **{key: value}), "通知", "正文",
+                                             ids, files, when))
+
+    def test_schedule_preserves_time_and_files(self):
+        params = dict(self.params, send_at="2099-01-10 10:00")
+        schedule = self.runtime.execute
+        preview = asyncio.run(schedule("notices.schedule", params))
+        self.assertIn(self.pdf.name, preview["confirmation"]["summary"])
+        result = asyncio.run(schedule("notices.schedule", params, preview["confirmation"]["token"]))
+        self.assertEqual(result["result"]["draft"]["send_time"],
+                         api.parse_notice_send_time(params["send_at"]))
+        self.assertEqual(len(self.sent), 2)
+        self.assertEqual(self.sent[0]["attr_file"], self.sent[1]["attr_file"])
+        self.assertEqual(self.reads, [])
+
+    def test_no_scheduling_through_draft_or_immediate_send(self):
+        self.params.pop("attachment_files")
+        self.params.update(send_at="2099-01-10 10:00")
+        for action in ("notices.draft.save", "notices.send"):
+            with self.assertRaisesRegex(ActionRuntimeError, "notices.schedule"):
+                asyncio.run(self.runtime.execute(action, self.params))
         self.session.post.assert_not_called()
+        self.runtime._api.assert_not_called()
+
+    def test_draft_cannot_silently_drop_files(self):
+        with self.assertRaisesRegex(ActionRuntimeError, "附件"):
+            asyncio.run(self.runtime.execute("notices.draft.save", self.params))
+        self.session.post.assert_not_called()
+
+    def test_plain_draft_checks_recipients(self):
+        self.wrong_class = True
+        self.params.pop("attachment_files")
+        with self.assertRaisesRegex(ActionRuntimeError, "收件班级"):
+            asyncio.run(self.runtime.execute("notices.draft.save", self.params))
+
+    def test_cancel_stuck_schedule_does_not_delete_or_recreate(self):
+        self.params.pop("attachment_files")
+        self.params.update(draft="40", clear_schedule=True, content="待修改正文")
+        self.client.delete_notice_draft = Mock()
+        self.draft = {
+            "title": "通知", "content": "正文", "id": 40, "uuid": "d-1",
+            "attachment": '[{"file":"keep.pdf"}]', "content_imgs": '[{"name":"keep.png"}]',
+            "toreceiver": '[{"type":4,"clazzId":"1"},{"type":4,"clazzId":"2"}]',
+            "sendTime": 4070934000000,
+        }
+        def retained(*args, **kwargs):
+            result = self.post(*args, **kwargs)
+            self.draft["sendTime"] = 4070934000000
+            return result
+        self.session.post.side_effect = retained
+        with self.assertRaisesRegex(ActionRuntimeError, "仍有定时"):
+            asyncio.run(self.runtime.execute("notices.draft.save", self.params))
+        self.assertEqual(len(self.sent), 1)
+        self.assertEqual(self.sent[0]["content"], "正文")
+        self.assertIn("keep.pdf", self.sent[0]["attr_file"])
+        self.assertIn("keep.png", self.sent[0]["imgs"])
+        self.client.delete_notice_draft.assert_not_called()
+
+    def test_cancel_before_editing_time_sensitive_content(self):
+        self.params.pop("attachment_files")
+        self.params.update(draft="40", clear_schedule=True, content="更新")
+        self.draft = {
+            "title": "通知", "content": "正文", "id": 40, "uuid": "d-1",
+            "toreceiver": '[{"type":4,"clazzId":"1"}]', "sendTime": 4070934000000,
+        }
+        result = asyncio.run(self.runtime.execute("notices.draft.save", self.params))
+        self.assertFalse(result["result"]["scheduled"])
+        self.assertEqual([p["content"] for p in self.sent], ["正文", "更新"])
+        self.assertEqual([len(json.loads(p["puids"])) for p in self.sent], [1, 2])
+
+    def test_scheduled_draft_requires_explicit_schedule_change(self):
+        self.params.pop("attachment_files")
+        self.params.update(draft="40")
+        self.draft = {"title": "通知", "content": "正文", "id": 40, "sendTime": 4070934000000}
+        with self.assertRaisesRegex(ActionRuntimeError, "原稿仍有定时"):
+            asyncio.run(self.runtime.execute("notices.draft.save", self.params))
+        self.session.post.assert_not_called()
+
+    def test_plain_notice_does_not_accept_old_record(self):
+        self.params.pop("attachment_files")
+        self.hide_second = True
+        with self.assertRaisesRegex(ActionRuntimeError, "班级2"):
+            self.run_action(self.run_action()["confirmation"]["token"])
+        self.assertEqual(self.reads, ["1", "2", "1", "2"])
+
+    def test_streaming_multipart_is_length_delimited_and_bounded(self):
+        import requests
+        with self.pdf.open("wb") as stream:
+            stream.truncate(16 * 1024 * 1024)
+        body = FileUpload(self.pdf, "application/pdf")
+        request = requests.Request("POST", "https://example.invalid/", data=body,
+                                   headers={"Content-Type": body.content_type}).prepare()
+        self.assertIs(request.body, body)
+        self.assertEqual(int(request.headers["Content-Length"]), len(body))
+        self.assertNotIn("Transfer-Encoding", request.headers)
+        self.assertLessEqual(max(map(len, body)), 256 * 1024)
 
     def test_attachment_missing_from_published_notice(self):
         def missing_file(*args, **kwargs):

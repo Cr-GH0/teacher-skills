@@ -15,8 +15,9 @@ mcp = MCPServer(
         "Start with chaoxing_capabilities when coverage is unclear. Prefer semantic tools "
         "over guessed URLs. The runtime uses authenticated HTTP only and never launches a "
         "browser or requires the Chaoxing client. Reads execute directly. If a tool "
-        "returns confirmation_required, show its exact impact and call the same tool again "
-        "with the returned one-time confirmation token only after the user confirms."
+        "returns confirmation_required, compare its impact with existing authorization. "
+        "Reuse matching authorization and ask only for missing decisions. Call the same tool "
+        "with unchanged parameters and the returned one-time confirmation token."
     ),
 )
 runtime = ActionRuntime()
@@ -7405,6 +7406,7 @@ async def chaoxing_schedule_notice(
     show_comments: bool = False,
     hide_read_status: bool = False,
     confirmation_token: str | None = None,
+    attachment_files: list[str] | None = None,
 ) -> dict[str, Any]:
     """Preview or confirm scheduling a notice for a future China-local date-time."""
     parameters: dict[str, Any] = {
@@ -7416,6 +7418,8 @@ async def chaoxing_schedule_notice(
         "show_comments": show_comments,
         "hide_read_status": hide_read_status,
     }
+    if attachment_files is not None:
+        parameters["attachment_files"] = attachment_files
     if clazz:
         parameters["clazz"] = clazz
     if recipient_classes is not None:
@@ -7454,8 +7458,9 @@ async def chaoxing_send_notice(
     show_comments: bool = False,
     hide_read_status: bool = False,
     confirmation_token: str | None = None,
+    attachment_files: list[str] | None = None,
 ) -> dict[str, Any]:
-    """Preview or confirm sending a text notice to one or more course classes."""
+    """Preview or confirm sending a notice with optional local attachments to one or more course classes."""
     parameters: dict[str, Any] = {
         "course": course,
         "title": title,
@@ -7464,6 +7469,8 @@ async def chaoxing_send_notice(
         "show_comments": show_comments,
         "hide_read_status": hide_read_status,
     }
+    if attachment_files is not None:
+        parameters["attachment_files"] = attachment_files
     if clazz:
         parameters["clazz"] = clazz
     if recipient_classes is not None:

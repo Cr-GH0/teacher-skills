@@ -5,7 +5,7 @@ function Get-JwglRatioContext {
     }
     $module = Get-JwglRegisteredModule $Menus 'grade-ratios' $Year $TermCode @{} $User -FormOnly
     $page = $module.Page
-    $rows = Get-JwglRegisteredModule $Menus 'grade-ratios' $Year $TermCode @{} $User
+    $rows = Get-JwglRegisteredModule $Menus 'grade-ratios' $Year $TermCode @{} $User -LoadedPage $page
     $selected = @($rows | Where-Object { [string]$_.jxb_id -ceq $RecordId })
     if ($selected.Count -ne 1) { throw '成绩比例设置列表没有唯一匹配的教学班。' }
     $row = $selected[0]

@@ -27,7 +27,7 @@ $jwgl = 'C:/Users/<你的用户名>/.codex/skills/jisu-jwgl/scripts/jwgl.ps1'
 & $jwgl module-action -Module attendance-submit -RecordId '查询返回的jxb_id' -Filters @{rq=$date;jc='查询返回的jc'} -InputFile 'D:/指定目录/点名.csv'
 ```
 
-点名 CSV 使用 UTF-8，表头为 `学号,姓名,状态`。每名学生一行，状态使用课堂名单详情返回的类别名称或代码。初版覆盖本人课次的新点名，提交会核对全班、已有记录和填报期限。`attendance-statistics` 可按 `tjfw` 查统计，默认按教学班。按学生统计使用 `xs`，按行政班统计使用 `xzb`。
+点名 CSV 使用 UTF-8，表头为 `学号,姓名,状态`。每名学生一行，状态使用课堂名单详情返回的类别名称或代码。初版覆盖本人课次的新点名，提交会核对全班、已有记录和填报期限。点名页的 `tbts` 暂按自然日计算，包含截止日当天，实际受理以学校返回为准。`attendance-statistics` 可按 `tjfw` 查统计，默认按教学班。按学生统计使用 `xs`，按行政班统计使用 `xzb`。
 
 ## 已有申请和成绩比例
 
@@ -68,5 +68,5 @@ $jwgl = 'C:/Users/<你的用户名>/.codex/skills/jisu-jwgl/scripts/jwgl.ps1'
 & $jwgl module-export -Module schedule -Year $year -Term $term -Filters @{layout='list'} -OutFile 'D:/指定目录/课表清单.xls'
 ```
 
-命令保存教务系统返回的文件原件，校验文件格式，目标路径须为新文件。个人课表原版为 `.xls` 或 `.pdf`。点名册、教学班名册总表（`roster-classes`）、监考（`invigilation`）、点名统计（`attendance-statistics`）和两种获奖申报列表使用 `.xlsx`。班级成绩表（`class-grade-sheet`）须传本学期的 `-RecordId`，该导出未用真实样本验证，班级列表以当次查询为准。成绩录入模板沿用 `grade-template`。
+命令保存教务系统返回的文件原件，校验文件格式，默认新建文件，按要求替换已有文件时传 `-Overwrite`。个人课表原版为 `.xls` 或 `.pdf`。点名册、教学班名册总表（`roster-classes`）、监考（`invigilation`）、点名统计（`attendance-statistics`）和两种获奖申报列表使用 `.xlsx`。班级成绩表（`class-grade-sheet`）须传本学期的 `-RecordId`，该导出未用真实样本验证，班级列表以当次查询为准。成绩录入模板沿用 `grade-template`。
 

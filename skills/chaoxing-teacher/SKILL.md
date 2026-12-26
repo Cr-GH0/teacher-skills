@@ -12,7 +12,7 @@ allowed-tools: PowerShell(*chaoxing-teacher*scripts*run.ps1*)
 
 ## 每次请求的工作流
 
-1. 在学期工作区运行 `session`，按根目录《教务系统与学习通账号.txt》的学习通账号选择会话。教师明确指定其他账号、或在工作区外调用已安装的技能时，在每条会话及业务命令的子命令前传 `--account=目标账号`。核对目标身份，匹配时直接继续。
+1. 在学期工作区按根目录《教务系统与学习通账号.txt》的学习通账号选择会话。业务命令内置身份检查，可直接调用。单独查询登录状态时运行 `session`。教师明确指定其他账号、或在工作区外调用已安装的技能时，在每条会话及业务命令的子命令前传 `--account=目标账号`。核对目标身份，匹配时直接继续。
 2. 无有效会话时用目标账号已有凭据运行 `login '--username=账号' '--password=密码'`，保留原值。成功后继续原请求。失败时按返回信息核实原因，缺失或确认已失效的项目才询问。平台要求验证时说明实际所需操作，不改用其他账号。退出指定会话用 `logout`。
 3. 在宿主内部把教师原话转换成一个或多个结构化意图；教师不看 JSON，也不填写字段。每个意图只表示一个实际动作，包含 `request`、`domain`、`operation`、`keywords`、`entities` 和 `values`。`domain` 不确定时运行 `domains --query <完整原话>` 获取领域候选，再由宿主根据整句话选择；目录排序只负责召回，绝不构成执行授权。一句话包含多个目的时按依赖关系拆成多个意图，不丢弃其中任何一个。
 4. 把结构化意图序列化成单行 JSON，以单独参数 `--input-json=<JSON>` 交给 `intent`；PowerShell 中按前述单引号规则原样传入，不使用管道、临时文件或额外命令。它只在指定领域内返回 typed action 候选，并始终要求宿主按动作名称、说明、风险和教师完整目的选择，不得因为候选排第一就执行。若返回 `not_implemented`，直接按 `known_gap.message` 说明当前缺口，不得改选名称相近但语义不同的动作。选定后，以相同意图增加准确的 `action_id` 和已经查明的 `parameters`，再次运行 `intent`；仅接受 `status: selected` 返回的 `execution.payload`，再以同样的 `--input-json` 参数把该对象交给 `action`。不得把 `entities` 或 `values` 未经核对地自动并入参数。
@@ -34,19 +34,19 @@ allowed-tools: PowerShell(*chaoxing-teacher*scripts*run.ps1*)
 
 ## 批阅考试主观题与读取完整作答
 
-- 考试答卷的主观题用 `exams.score.set` 评分。参数：`course`、`clazz`、`exam`、`submission`（答卷 ID），`scores` 为“题号→分数”对象（题号即答卷中的 index），可选 `comments`（题号→批语）。只给主观题；客观题保留平台自动分，总分按页面全部题分自动相加。分数最多一位小数，且不超过该题满分。提交后重读答卷，逐题核对分数，不一致即报错。`dry_run: true` 只构造请求、不提交，可用于核对。
+- 考试答卷的主观题用 `exams.score.set` 评分。参数：`course`、`clazz`、`exam`、`submission`（答卷 ID），`scores` 为“题号→分数”对象（题号即答卷中的 index），可选 `comments`（题号→批语）。只给主观题；客观题保留平台自动分，总分按页面全部题分自动相加。分数最多一位小数，且不超过该题满分。提交前核对答卷 ID 和可编辑题目。提交后按题目 ID 核对分数、批语、总分和批阅状态。`dry_run: true` 只构造请求、不提交，可用于核对。
 - `homework.submission.read` 的结果中 `review.objective_questions` 列出整页每题的题型、分值、学生答案、正确答案（单选、多选、判断另给 `correct`），以及页面显示的 `objective_score`（客观题得分）。它不受 `max_chars` 截断，阅读类作业的单选作答从这里取。
 - 作业和考试读取都接受可选 `html_out`（本地文件路径），把批阅页原始 HTML 存下，供核对页面结构。
 - `homework.score.set` 设置的是整份作业总分（客观题自动分 + 主观题分），提交前先用 `objective_score` 算好总分。
-- `homework.feedback.pdf.return` 参数：`course`、`clazz`、`homework`、`submission`、`student_name`、`score`、`file`（PDF 路径，文件名须含学生姓名和班级名）、`sha256`（PDF 的 SHA-256）、`answer_sha256`（当前学生作答文本——各题 `student_answers[].text` 以空格连接并去首尾空白——的 SHA-256）。
+- `homework.feedback.pdf.return` 参数：`course`、`clazz`、`homework`、`submission`、`student_name`、`score`、`file`（PDF 路径，文件名不限）、`sha256`（PDF 的 SHA-256）、`answer_sha256`（当前学生作答文本——各题 `student_answers[].text` 以空格连接并去首尾空白——的 SHA-256）。
 
-该 PDF 返还入口处理单题、待批阅且没有已有评分和评语的作业，文件名校验也是本入口的实现条件。遇到不适用的情况按实际授权查找其他可用途径，不由此推定平台限制。
+PDF 返还时用作答 ID 指定 `submission`，按姓名、作答和文件摘要核对。可传 `person_id` 或 `student_no` 进一步匹配。该入口处理单题、待批阅且没有已有评分和评语的作业。遇到不适用的情况按实际授权查找其他可用途径，不由此推定平台限制。
 
 ## 课程通知附件
 
-- 发送带文件的课程通知时，选择 `notices.send`。在 `parameters` 中提供 `course`、`clazz`、`recipient_classes`、`title`、`content` 和 `attachment_files`。最后一项为本地文件绝对路径数组，单个 PDF 也使用数组。按教师指定范围核对所有收件班级。
+- 普通草稿用 `notices.draft.save`。取消定时用原稿 ID 和 `clear_schedule`，若平台仍保留定时，原稿可能照常发送。即时发送选 `notices.send`，指定时间用 `notices.schedule` 和 `send_at`。两种发送方式都支持新建带附件的通知。在 `parameters` 中提供 `course`、`clazz`、`recipient_classes`、`title`、`content` 和 `attachment_files`。最后一项为本地文件绝对路径数组，单个 PDF 也使用数组。按教师指定范围核对所有收件班级。
 - 核对发送授权、文件名、大小及收件班级。上传后文件可能留在个人云盘。附件校验失败不得改发纯文字或另行公开课程资料。
-- 技能先保存未定时草稿，核对附件与班级后再安排发送。若结果不确定，先检查草稿和各班通知，禁止自动重发。逐班回读通知及附件不代表学生已读或下载成功。此功能尚待真实账号验证。
+- 技能先保存未定时草稿，核对附件与班级后再安排发送。若结果不确定，先检查草稿和各班通知，禁止自动重发。定时成功只表示已安排发送。即时发送按班级核对新增通知 ID 和附件，无法据此判断学生是否已读或下载。此功能尚待真实账号验证。
 
 ## 范围边界
 

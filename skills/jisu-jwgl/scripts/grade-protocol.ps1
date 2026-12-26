@@ -70,7 +70,7 @@ function Get-JwglGradeSchema {
     if (![int]::TryParse((Get-JwglGradeSetting $html 'jdxcjblws'), [ref]$decimals) -or
         $decimals -lt 0 -or $decimals -gt 4 -or
         ![int]::TryParse((Get-JwglGradeSetting $html 'maxSubmitNum'), [ref]$batch) -or
-        $batch -lt 1 -or $batch -gt 500) { throw '无法核对系统的分项小数位数或成绩分批参数。' }
+        $batch -lt 1) { throw '无法核对系统的分项小数位数或成绩分批参数。' }
 
     $header = [regex]::Match($html, '(?is)<table\b[^>]*\bid="cjlrTable_right"[^>]*>.*?<thead\b[^>]*>(.*?)</thead>').Groups[1].Value
     if (!$header -or $header -match '\bdata-parent\s*=|\bdata-jdxbl_id\s*=') { throw '无法识别成绩分项，或此教学班使用阶段成绩。' }
@@ -104,10 +104,28 @@ function Get-JwglGradeSchema {
 }
 
 function Get-JwglGradeStudents {
-    param($Context, [string]$User)
+    param($Context, [string]$User, [array]$Rows)
     $path = '/jwglxt/cjlrgl/jscjlr_cxZkcj.html?gnmkdm=N302505'
     $form = @{ doType='query'; sfgly='0'; jxb_id=$Context.ClassId; jgh_id=$User; kch_id=$Context.CourseId;
         tjpccjlrbj='0'; sfzdtskc='0'; drfs='' }
+    if ($Rows.Count) {
+        # The observed endpoint returns the full class. Materialize only requested rows
+        # in PowerShell on subsequent checks, without caching across writes.
+        $response = Invoke-JwglRequest $path -Body $form -Referer $Context.Referer
+        if ($response.StatusCode -ne 200) { throw '无法读取成绩册。' }
+        $wanted = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+        foreach ($row in $Rows) { [void]$wanted.Add($row.Id) }
+        $doc = [Text.Json.JsonDocument]::Parse([string]$response.Content)
+        try {
+            $root = $doc.RootElement
+            if ($root.GetArrayLength() -ne $Context.Summary.count) { throw '成绩册的学生数与教学班人数不一致。' }
+            $subset = @(foreach ($student in $root.EnumerateArray()) {
+                if ($wanted.Contains($student.GetProperty('xh_id').ToString())) { $student.GetRawText() }
+            })
+            if ($subset.Count -ne $Rows.Count) { throw '本批学生标识有重复或缺失。' }
+            return ConvertFrom-Json -InputObject ('[' + ($subset -join ',') + ']') -NoEnumerate -ErrorAction Stop
+        } finally { $doc.Dispose() }
+    }
     $result = Get-JwglJson $path $form $Context.Referer
     if ($result -isnot [array] -or $result.Count -ne $Context.Summary.count -or !$result.Count) {
         throw '成绩册的学生数与教学班人数不一致，或系统拒绝读取。'
@@ -121,7 +139,7 @@ function Test-JwglSubmitPrerequisites {
     foreach ($key in 'cjlrsffsdxyz','cjlrshkg') {
         if ((Get-JwglGradeSetting $html $key) -eq '1') { throw '学校要求短信验证或审批，本命令未办理该前置流程。' }
     }
-    if ($html -match '(?is)<a\b[^>]*\b(?:hksqzrs|qxkszgsqzrs)\b[^>]*>.*?<font\b[^>]*>\s*[1-9]\d*\s*</font>' -or
+    if ($html -match '(?is)<a\b[^>]*\b(?:hksqzrs|qxkszgsqzrs)\b[^>]*>(?:(?!</?a\b).)*?<font\b[^>]*>\s*[1-9]\d*\s*</font>' -or
         (Get-JwglFieldTag $html 'btn_ktxj' 'button')) { throw '学校还有待处理的考试申请或课程小结。' }
     $fields = @(
         @{ Name='sjfxgj'; Key='2' }, @{ Name='sjfxjy'; Key='1' }, @{ Name='sjfxsm'; Key='3' },

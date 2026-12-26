@@ -3695,6 +3695,7 @@ def build_parser() -> argparse.ArgumentParser:
     notice_schedule.add_argument("title")
     notice_schedule.add_argument("content")
     notice_schedule.add_argument("send_at")
+    notice_schedule.add_argument("--attachment-file", dest="attachment_files", action="append")
     notice_schedule.add_argument("--class", dest="clazz")
     notice_schedule.add_argument("--recipient-class", dest="recipient_classes", action="append")
     notice_schedule.add_argument("--draft")
@@ -8361,6 +8362,8 @@ async def _run_action(args: argparse.Namespace, runtime: ActionRuntime) -> dict[
         if args.command == "notice-draft-save":
             params["clear_schedule"] = args.clear_schedule
             return await runtime.execute("notices.draft.save", params)
+        if args.attachment_files:
+            params["attachment_files"] = args.attachment_files
         params["send_at"] = args.send_at
         return await runtime.execute(
             "notices.schedule",

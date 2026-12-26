@@ -122,11 +122,11 @@ function Get-JwglProfile {
 }
 
 function Get-JwglRegisteredModule {
-    param([array]$Menus, [string]$Name, [string]$Year, [string]$TermCode, [hashtable]$Filters, [string]$User, [switch]$FormOnly)
+    param([array]$Menus, [string]$Name, [string]$Year, [string]$TermCode, [hashtable]$Filters, [string]$User, [switch]$FormOnly, $LoadedPage)
     if (!$script:JwglModules.Contains($Name)) { throw '未知的查询名称。请先运行 modules。' }
     $spec = $script:JwglModules[$Name]
     $menu = Find-JwglMenu $Menus $spec.Id
-    $page = Get-JwglModulePage $menu
+    $page = if ($LoadedPage) { $LoadedPage } else { Get-JwglModulePage $menu }
     if ($spec.Venue) {
         $uri = '/jwglxt/cdjy/cdjy_cxKxcdlb.html?ymly=cdjysq&gnmkdm=N211205'
         $venue = Invoke-JwglRequest $uri -Referer $page.Uri

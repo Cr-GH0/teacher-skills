@@ -9,6 +9,7 @@ param(
     [string]$Course,
     [string]$Class,
     [string]$OutFile,
+    [switch]$Overwrite,
     [string]$InputFile,
     [string]$DraftFile,
     [switch]$Apply,
@@ -48,6 +49,7 @@ if ($writing) {
     $Class = $draft.teachingClass
 }
 $moduleAction = $Action -in 'modules','module-info','module-query','module-detail','module-action','module-export'
+if ($Action -eq 'grade-template') { . (Join-Path $PSScriptRoot 'native-exports.ps1') }
 if ($moduleAction) {
     . (Join-Path $PSScriptRoot 'modules.ps1')
     . (Join-Path $PSScriptRoot 'module-actions.ps1')
@@ -65,7 +67,7 @@ if ($moduleAction) {
     if ($OutFile) {
         if ($Action -ne 'module-export' -and [IO.Path]::GetExtension($OutFile) -ine '.json') { throw 'Specify a new .json path with -OutFile.' }
         $OutFile = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutFile)
-        if (Test-Path -LiteralPath $OutFile) { throw 'The output path already exists.' }
+        if (!$Overwrite -and (Test-Path -LiteralPath $OutFile)) { throw '输出文件已存在。可用 -Overwrite 替换。' }
     }
 }
 if (($Action -ne 'status' -and !$moduleAction) -or $Year -or $Term) {
@@ -79,7 +81,7 @@ if ($Action -in 'roster','grade-check','grade-template','grade-enter' -and [stri
 }
 if ($Action -eq 'grade-enter') {
     if (!$InputFile -or [IO.Path]::GetExtension($InputFile) -ine '.csv') { throw 'Specify a UTF-8 CSV with -InputFile.' }
-    if (Test-Path -LiteralPath $DraftFile) { throw 'The draft path already exists.' }
+    if (!$Overwrite -and (Test-Path -LiteralPath $DraftFile)) { throw '草稿文件已存在。可用 -Overwrite 替换。' }
     Save-JwglDraft $InputFile $DraftFile $Year $Term $Class | ConvertTo-Json -Compress
     return
 }
@@ -87,10 +89,14 @@ if ($Action -in 'roster','grade-template') {
     $extension = if ($Action -eq 'roster') { '.csv' } else { '.xlsx' }
     if (!$OutFile -or [IO.Path]::GetExtension($OutFile) -ine $extension) { throw "Specify a new $extension path with -OutFile." }
     $OutFile = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutFile)
-    if (Test-Path -LiteralPath $OutFile) { throw 'The output path already exists.' }
+    if (!$Overwrite -and (Test-Path -LiteralPath $OutFile)) { throw '输出文件已存在。可用 -Overwrite 替换。' }
 }
 $ownsPassword = !$Credential
 if ($ownsPassword) {
+    $Credential = Get-JwglSemesterCredential
+    if ($Credential) { $password = $Credential.Password }
+}
+if (!$Credential) {
     if ([Console]::IsInputRedirected) { throw 'Use an interactive terminal or pass a PSCredential from your secure credential store.' }
     $account = Read-Host 'Teacher account'
     $password = Read-Host 'Password' -AsSecureString

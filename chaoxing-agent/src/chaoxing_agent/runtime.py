@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import math
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any
 
 from .api import (
@@ -12,6 +14,7 @@ from .api import (
 from .approval import ConfirmationError, ConfirmationGate
 from .capabilities import ACTION_BY_NAME, capability_report
 from .config import Settings
+from .notice_files import NoticeFileError, file_manifest
 from .models import CapabilityState
 
 
@@ -77,6 +80,41 @@ class ActionRuntime:
                 "live_verified": spec.live_verified,
                 "message": spec.description,
             }
+        if action in {"notices.send", "notices.schedule", "notices.draft.save"}:
+            if any(k in parameters for k in ("_notice_files", "_notice_paths", "attachments",
+                                              "attachment", "attachment_file", "files",
+                                              "file", "attr_file", "attachment_manifest")):
+                raise ActionRuntimeError("请使用 attachment_files 指定本地附件路径列表")
+            if action != "notices.schedule" and parameters.get("send_at") is not None:
+                raise ActionRuntimeError("指定发送时间请使用 notices.schedule")
+            if action == "notices.schedule" and parameters.get("send_at") is None:
+                raise ActionRuntimeError("missing required parameter: send_at")
+            if action != "notices.draft.save" and parameters.get("clear_schedule"):
+                raise ActionRuntimeError("取消定时请使用 notices.draft.save 和原草稿 ID")
+            if action == "notices.send" and parameters.get("draft"):
+                raise ActionRuntimeError("指定原草稿请使用 notices.schedule")
+            if "attachment_files" in parameters:
+                if action == "notices.draft.save" or parameters.get("draft"):
+                    raise ActionRuntimeError("当前支持新建定时或直接发送附件通知，不支持给原草稿添加文件")
+                if not (parameters.get("recipient_classes") or parameters.get("clazz")
+                        or parameters.get("class")):
+                    raise ActionRuntimeError("附带文件的课程通知必须明确指定收件班级")
+                if confirmation_token:
+                    with TemporaryDirectory(prefix="notice-") as tmp:
+                        return await self._execute_ready(
+                            spec, action, parameters, confirmation_token, Path(tmp)
+                        )
+        return await self._execute_ready(spec, action, parameters, confirmation_token)
+
+    async def _execute_ready(
+        self, spec, action: str, parameters: dict[str, Any],
+        confirmation_token: str | None, stage: Path | None = None,
+    ) -> dict[str, Any]:
+        if action in {"notices.send", "notices.schedule"} and "attachment_files" in parameters:
+            try:
+                parameters["_notice_files"] = file_manifest(parameters["attachment_files"], stage)
+            except (OSError, ValueError, RuntimeError) as exc:
+                raise ActionRuntimeError(str(exc)) from exc
         if spec.risk.requires_confirmation:
             summary = self._confirmation_summary(action, parameters)
             if not spec.live_verified:
@@ -91,6 +129,10 @@ class ActionRuntime:
                     "confirmation": challenge.to_dict(),
                 }
             self.confirmations.consume(confirmation_token, action, parameters)
+            if stage is not None:
+                parameters["_notice_paths"] = [
+                    stage / Path(item["path"]).name for item in parameters["_notice_files"]
+                ]
 
         try:
             result = await self._dispatch(action, parameters)
@@ -106,7 +148,7 @@ class ActionRuntime:
                     "retry": "login",
                 },
             }
-        except (ChaoxingAPIError, ConfirmationError) as exc:
+        except (ChaoxingAPIError, ConfirmationError, NoticeFileError) as exc:
             raise ActionRuntimeError(str(exc)) from exc
         return {
             "status": "ok",
@@ -3829,38 +3871,34 @@ class ActionRuntime:
                 search=str(parameters.get("search") or "").strip(),
                 page_size=page_size,
             )
-        if action in {"notices.draft.save", "notices.schedule"}:
+        if action in {"notices.draft.save", "notices.schedule", "notices.send"}:
             api = self._api()
             course = api.get_course(self._required(parameters, "course"))
             clazz = resolve_class(course, parameters.get("clazz") or parameters.get("class"))
-            recipient_classes = (
+            recipients = (
                 self._string_list(parameters["recipient_classes"], "recipient_classes")
-                if "recipient_classes" in parameters
-                else None
+                if "recipient_classes" in parameters else None
             )
-            scheduled_send_time = parameters.get("send_at")
-            if action == "notices.schedule" and scheduled_send_time is None:
-                raise ActionRuntimeError("missing required parameter: send_at")
+            args = (course, clazz, self._required(parameters, "title"),
+                    self._required(parameters, "content"))
+            options = {
+                "recipient_classes": recipients,
+                "allow_comments": self._boolean(parameters.get("allow_comments", True), "allow_comments"),
+                "show_comments": self._boolean(parameters.get("show_comments", False), "show_comments"),
+                "hide_read_status": self._boolean(parameters.get("hide_read_status", False), "hide_read_status"),
+            }
+            if action == "notices.send" or "_notice_paths" in parameters:
+                if "_notice_paths" in parameters:
+                    options["attachment_paths"] = parameters["_notice_paths"]
+                if action == "notices.schedule":
+                    options["scheduled_send_time"] = parameters["send_at"]
+                return api.send_notice(*args, **options)
             return api.save_notice_draft(
-                course,
-                clazz,
-                self._required(parameters, "title"),
-                self._required(parameters, "content"),
-                recipient_classes=recipient_classes,
+                *args,
                 draft_query=str(parameters.get("draft") or "").strip(),
-                scheduled_send_time=scheduled_send_time,
-                clear_schedule=self._boolean(
-                    parameters.get("clear_schedule", False), "clear_schedule"
-                ),
-                allow_comments=self._boolean(
-                    parameters.get("allow_comments", True), "allow_comments"
-                ),
-                show_comments=self._boolean(
-                    parameters.get("show_comments", False), "show_comments"
-                ),
-                hide_read_status=self._boolean(
-                    parameters.get("hide_read_status", False), "hide_read_status"
-                ),
+                scheduled_send_time=parameters.get("send_at") if action == "notices.schedule" else None,
+                clear_schedule=self._boolean(parameters.get("clear_schedule", False), "clear_schedule"),
+                **options,
             )
         if action == "notices.draft.delete":
             api = self._api()
@@ -3868,31 +3906,6 @@ class ActionRuntime:
             return api.delete_notice_draft(
                 course,
                 self._required(parameters, "draft"),
-            )
-        if action == "notices.send":
-            api = self._api()
-            course = api.get_course(self._required(parameters, "course"))
-            clazz = resolve_class(course, parameters.get("clazz") or parameters.get("class"))
-            recipient_classes = (
-                self._string_list(parameters["recipient_classes"], "recipient_classes")
-                if "recipient_classes" in parameters
-                else None
-            )
-            return api.send_notice(
-                course,
-                clazz,
-                self._required(parameters, "title"),
-                self._required(parameters, "content"),
-                recipient_classes=recipient_classes,
-                allow_comments=self._boolean(
-                    parameters.get("allow_comments", True), "allow_comments"
-                ),
-                show_comments=self._boolean(
-                    parameters.get("show_comments", False), "show_comments"
-                ),
-                hide_read_status=self._boolean(
-                    parameters.get("hide_read_status", False), "hide_read_status"
-                ),
             )
         if action == "notices.edit":
             api = self._api()
@@ -4998,7 +5011,11 @@ class ActionRuntime:
 
     @staticmethod
     def _required(parameters: dict[str, Any], key: str) -> str:
-        value = str(parameters.get(key) or "").strip()
+        raw = parameters.get(key)
+        # A JSON numeric zero is a valid score. Keep false and empty containers missing.
+        value = str(raw) if raw or type(raw) in (int, float) else ""
+        if key != "password":
+            value = value.strip()
         if not value:
             raise ActionRuntimeError(f"missing required parameter: {key}")
         return value
@@ -6034,22 +6051,27 @@ class ActionRuntime:
                 f"将课程 {parameters.get('course')} 中学生 {parameters.get('student')} 的综合成绩"
                 f"设置为 {value}"
             )
-        if action == "notices.send":
+        if action in {"notices.send", "notices.schedule"}:
             recipients = (
-                parameters.get("recipient_classes") or parameters.get("clazz") or ("当前班级")
+                parameters.get("recipient_classes") or parameters.get("clazz")
+                or parameters.get("class") or "当前班级"
             )
-            return (
-                f"向课程 {parameters.get('course')} 的 {recipients} 发送通知"
-                f"《{parameters.get('title')}》：{parameters.get('content')}"
-            )
-        if action == "notices.schedule":
-            recipients = (
-                parameters.get("recipient_classes") or parameters.get("clazz") or ("当前班级")
-            )
+            files = parameters.get("_notice_files", [])
+            detail = ""
+            if files:
+                detail = "\n附件将上传至云盘并随通知发送，未发送时也可能留在云盘：" + "".join(
+                    f"\n{f['path']}（{f['size']} 字节，SHA-256 {f['sha256']}）" for f in files
+                )
+            if action == "notices.send":
+                return (
+                    f"向课程 {parameters.get('course')} 的 {recipients} 发送通知"
+                    f"《{parameters.get('title')}》：{parameters.get('content')}"
+                    f"{detail}"
+                )
             return (
                 f"将课程 {parameters.get('course')} 的 {recipients} 通知"
                 f"《{parameters.get('title')}》设置为 {parameters.get('send_at')} 定时发送："
-                f"{parameters.get('content')}"
+                f"{parameters.get('content')}{detail}"
             )
         if action == "notices.draft.delete":
             return f"删除课程 {parameters.get('course')} 的通知草稿 {parameters.get('draft')}"

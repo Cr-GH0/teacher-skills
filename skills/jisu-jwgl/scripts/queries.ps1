@@ -17,6 +17,7 @@ function Get-JwglPages {
     $formData['queryModel.sortName'] = ' '
     $rows = [System.Collections.Generic.List[object]]::new()
     $expectedTotal = $null
+    $expectedPages = $null
     $page = 1
     do {
         $formData['queryModel.currentPage'] = $page
@@ -25,13 +26,21 @@ function Get-JwglPages {
             !$result.PSObject.Properties['totalPage'] -or [int]$result.currentPage -ne $page) {
             throw '教学系统返回的分页信息不完整。'
         }
-        if ($null -eq $expectedTotal) { $expectedTotal = [int]$result.totalResult }
-        if ($expectedTotal -ne [int]$result.totalResult) { throw '分页期间总人数发生变化。请重新查询。' }
+        if ($null -eq $expectedTotal) {
+            $expectedTotal = [int]$result.totalResult
+            $expectedPages = [int]$result.totalPage
+        }
+        if ($expectedTotal -ne [int]$result.totalResult -or $expectedPages -ne [int]$result.totalPage) {
+            throw '分页期间记录数或页数发生变化。请重新查询。'
+        }
+        if ($expectedPages -lt 0 -or ($expectedTotal -gt 0 -and $expectedPages -lt 1)) { throw '返回的总页数无效。' }
+        $previous = $rows.Count
         foreach ($item in $result.items) { $rows.Add($item) }
-        if ($page -ge [int]$result.totalPage) { break }
+        if ($page -ge $expectedPages) { break }
+        if ($rows.Count -eq $previous -or $rows.Count -ge $expectedTotal) { throw '分页没有进展或统计不一致。' }
         $page++
-    } while ($page -le 100)
-    if ($rows.Count -ne $expectedTotal -or $page -gt 100) { throw '查询结果数量与教务系统统计不符。' }
+    } while ($true)
+    if ($rows.Count -ne $expectedTotal) { throw '查询结果数量与教务系统统计不符。' }
     $rows.ToArray()
 }
 
@@ -69,8 +78,12 @@ function Get-JwglClasses {
 function Write-JwglFile {
     param([string]$Path, [byte[]]$Content)
     $null = [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($Path))
-    $file = [IO.File]::Open($Path,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
-    try { $file.Write($Content,0,$Content.Length) } finally { $file.Dispose() }
+    $temp = Join-Path ([IO.Path]::GetDirectoryName($Path)) ([IO.Path]::GetRandomFileName())
+    $file = [IO.File]::Open($temp,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
+    try {
+        try { $file.Write($Content,0,$Content.Length) } finally { $file.Dispose() }
+        [IO.File]::Move($temp,$Path,[bool]$script:Overwrite)
+    } finally { [IO.File]::Delete($temp) }
 }
 
 function Save-JwglRoster {
@@ -128,8 +141,7 @@ function Save-JwglGradeTemplate {
     $course = [uri]::EscapeDataString([string]$Context.CourseId)
     $route = "/jwglxt/cjlrgl/jscjlr_xzmbForDr.html?gnmkdm=N302505&jxb_id=$id&kch_id=$course&suffix=XLSX"
     $result = Invoke-JwglRequest $route -Referer $Context.Referer -Binary
-    if ($result.StatusCode -ne 200 -or $result.Bytes.Length -lt 4 -or
-        [BitConverter]::ToString($result.Bytes,0,4) -ne '50-4B-03-04') {
+    if ($result.StatusCode -ne 200 -or !(Test-JwglOriginalFile $result.Bytes '.xlsx')) {
         throw '学校未返回可识别的 Excel 成绩模板。'
     }
     Write-JwglFile $Path $result.Bytes

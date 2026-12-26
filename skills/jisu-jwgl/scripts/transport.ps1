@@ -2,6 +2,31 @@ $script:JwglRoot = 'https://bksjw.jisu.edu.cn'
 $script:LoginPath = '/jwglxt/xtgl/login_slogin.html'
 $script:HomePath = '/jwglxt/xtgl/index_initMenu.html?jsdm=js&echarts=1'
 
+function Get-JwglSemesterCredential {
+    # Only the workspace account file, never a recursive search through historical copies.
+    foreach ($start in $PWD.Path, $PSScriptRoot) {
+        $dir = [IO.DirectoryInfo]::new($start)
+        while ($dir) {
+            $path = Join-Path $dir.FullName '教务系统与学习通账号.txt'
+            if ([IO.File]::Exists($path)) {
+                $section = $false
+                $account = $secret = $null
+                foreach ($line in [IO.File]::ReadLines($path, [Text.Encoding]::UTF8)) {
+                    if ($line.Trim() -eq '教务系统') { $section = $true; continue }
+                    if (!$section -or !$line.Trim()) { continue }
+                    if ($line -match '^\s*账号\s*[:：](.+)$') { $account = $Matches[1].Trim() }
+                    elseif ($line -match '^\s*密码\s*[:：](.+)$') { $secret = $Matches[1] }
+                    else { break }
+                }
+                if (!$account -or !$secret) { throw '学期账号文件的教务系统信息不完整。' }
+                return [pscredential]::new($account,(ConvertTo-SecureString $secret -AsPlainText -Force))
+            }
+            if (Test-Path -LiteralPath (Join-Path $dir.FullName '.git')) { break }
+            $dir = $dir.Parent
+        }
+    }
+}
+
 function Invoke-JwglRequest {
     param([string]$Path, [object]$Body, [string]$Referer, [switch]$Binary, [switch]$Multipart)
     if ($Path -notmatch '^/jwglxt/(?!/)' -or $Path.Contains('\')) { throw 'Invalid school request path.' }
@@ -50,6 +75,8 @@ function Connect-Jwgl {
     param([string]$User, [securestring]$Password)
 
     $handler = [Net.Http.HttpClientHandler]::new()
+    $handler.AutomaticDecompression = [Net.DecompressionMethods]::GZip -bor
+        [Net.DecompressionMethods]::Deflate -bor [Net.DecompressionMethods]::Brotli
     $handler.AllowAutoRedirect = $false
     $script:JwglSession = [Net.Http.HttpClient]::new($handler)
     $script:JwglSession.Timeout = [TimeSpan]::FromSeconds(20)
