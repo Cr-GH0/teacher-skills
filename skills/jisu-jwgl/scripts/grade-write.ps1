@@ -178,9 +178,18 @@ function Confirm-JwglWrittenRows {
 }
 
 function Get-JwglFreshBatch {
-    param([array]$Rows, [array]$Students, $Schema, [switch]$Submit, [switch]$CorrectExisting)
+    param([array]$Rows, [array]$Students, $Schema, [switch]$Submit, [switch]$CorrectExisting,
+        [array]$Previous = @())
     $byId = [Collections.Generic.Dictionary[string,object]]::new([StringComparer]::Ordinal)
     foreach ($student in $Students) { $byId.Add([string]$student.xh_id, $student) }
+    if ($Previous.Count) {
+        # Verify the previous group and re-plan the next using the same response.
+        $written = @(foreach ($row in $Previous) {
+            if (!$byId.ContainsKey($row.Id)) { throw '上一组学生不在回读名单中。' }
+            $byId[$row.Id]
+        })
+        Test-JwglGradeReadback $Previous $written
+    }
     $subset = @(foreach ($row in $Rows) {
         $current = $byId[$row.Id]
         if (!$current -or $current.xh -cne $row.Number) { throw '名单变化。' }
@@ -207,7 +216,8 @@ function Get-JwglFreshBatch {
 }
 
 function Invoke-JwglGradeWrite {
-    param($Context, $Draft, [string]$User, [switch]$Submit, [switch]$Apply, [switch]$CorrectExisting)
+    param($Context, $Draft, [string]$User, [switch]$Submit, [switch]$Apply, [switch]$CorrectExisting,
+        [switch]$SingleWriter)
     if ($Context.Summary.gradeStatus -in '未设置分项','提交','已提交','锁定') {
         throw "本教学班状态为「$($Context.Summary.gradeStatus)」，无法执行写入。"
     }
@@ -234,9 +244,18 @@ function Invoke-JwglGradeWrite {
             $conflicts.Add([pscustomobject]@{ student=$row.Number; component='总评'; reason=$row.Issue })
         }
     }
+    # Group only the reads. The school still controls the size of each write.
+    $batchesPerRead = if ($SingleWriter -and !$Submit) { 5 } else { 1 }
+    $plannedWrites = if ($conflicts.Count) { 0 } else { [int][Math]::Ceiling($rows.Count / $schema.BatchSize) }
     $summary = [ordered]@{ operation=$mode; teachingClass=$Draft.teachingClass; students=$plan.Count
         components=@($schema.Components.Name); studentsToWrite=$rows.Count
-        conflicts=$conflicts.ToArray(); corrections=$corrections.ToArray(); fills=$fills.ToArray() }
+        conflicts=$conflicts.ToArray(); corrections=$corrections.ToArray(); fills=$fills.ToArray()
+        batchesPerRead=$batchesPerRead; plannedWriteRequests=$plannedWrites
+        plannedRosterReads=1 + [int][Math]::Ceiling($plannedWrites / $batchesPerRead)
+        rosterReads=1; writeRequests=0 }
+    if ($batchesPerRead -gt 1 -and $plannedWrites -gt 1) {
+        $summary.concurrencyNote = '同组内不会逐批重新读取，其他人同时改动的分数可能被覆盖。'
+    }
     if ($conflicts.Count) {
         if ($Apply) { throw "共 $($conflicts.Count) 处分数冲突，未发送写入请求。预览可查看全部差异。" }
         $summary.studentsToWrite = 0
@@ -254,45 +273,55 @@ function Invoke-JwglGradeWrite {
     $sent = 0
     $skipped = 0
     $success = if ($Submit) { '^(?:成绩)?(?:提交)?成功[。！!\s]*$' } else { '^(?:成绩)?(?:保存)?成功[。！!\s]*$' }
-    for ($offset = 0; $offset -lt $rows.Count; $offset += $schema.BatchSize) {
-        $last = $offset + [Math]::Min(($rows.Count - $offset), $schema.BatchSize) - 1
-        $batchRows = $rows[$offset..$last]
+    $groupSize = [int][Math]::Min([long]$rows.Count, [long]$schema.BatchSize * $batchesPerRead)
+    $previous = @()
+    for ($offset = 0; $offset -lt $rows.Count; $offset += $groupSize) {
+        $last = $offset + [Math]::Min($rows.Count - $offset, $groupSize) - 1
+        $planned = $rows[$offset..$last]
+        $pending = $planned
         if ($offset -gt 0) {
             try {
-                $live = Get-JwglGradeStudents $Context $User -Rows $batchRows
-                $fresh = Get-JwglFreshBatch $batchRows $live $schema -Submit:$Submit -CorrectExisting:$CorrectExisting
-                $skipped += $batchRows.Count - $fresh.Count
-                $batchRows = $fresh
+                $live = Get-JwglGradeStudents $Context $User -Rows ($previous + $planned)
+                $summary.rosterReads++
+                $pending = Get-JwglFreshBatch $planned $live $schema -Previous $previous `
+                    -Submit:$Submit -CorrectExisting:$CorrectExisting
+                $skipped += $planned.Count - $pending.Count
             } catch {
                 throw "第 $($batch+1) 批复核失败，本批未发送。前 $sent 人请求已获成功响应。$($_.Exception.Message)"
             }
         }
-        if (!$batchRows.Count) { continue }
-        $batch++
-        $form = New-JwglGradeForm $Context $schema $batchRows $User ($rows.Count - $skipped) $batch -Submit:$Submit
-        try {
-            $reply = Get-JwglJson $path $form $Context.Referer
-            if ($reply -isnot [string] -or $reply -notmatch $success) {
-                throw '系统未明确确认成功。'
-            }
-        } catch {
-            # A timeout can occur after the server persisted the batch. Never replay a write.
-            $state = '本批结果尚未核实'
+        if ($batchesPerRead -gt 1) { $previous = $planned }
+        for ($first = 0; $first -lt $pending.Count; $first += $schema.BatchSize) {
+            $stop = $first + [Math]::Min(($pending.Count - $first), $schema.BatchSize) - 1
+            $batchRows = $pending[$first..$stop]
+            $batch++
+            $form = New-JwglGradeForm $Context $schema $batchRows $User ($rows.Count - $skipped) $batch -Submit:$Submit
             try {
-                Confirm-JwglWrittenRows $Context $User $batchRows
-                $state = '本批分数已读回一致'
+                $reply = Get-JwglJson $path $form $Context.Referer
+                if ($reply -isnot [string] -or $reply -notmatch $success) {
+                    throw '系统未明确确认成功。'
+                }
             } catch {
-                $state = '本批分数未能完整核实'
+                # A timeout can occur after the server persisted the batch. Never replay a write.
+                $state = '本批结果尚未核实'
+                try {
+                    Confirm-JwglWrittenRows $Context $User $batchRows
+                    $state = '本批分数已读回一致'
+                } catch {
+                    $state = '本批分数未能完整核实'
+                }
+                throw "成绩操作停在第 $batch 批，前 $sent 人请求已获成功响应。$state，未重发。请核对实际录入及提交状态。"
             }
-            throw "成绩操作停在第 $batch 批，前 $sent 人请求已获成功响应。$state，未重发。请核对实际录入及提交状态。"
+            $sent += $batchRows.Count
         }
-        $sent += $batchRows.Count
     }
+    $summary.writeRequests = $batch
     $summary.studentsWritten = $sent
     $summary.alreadyMatched = $skipped
     try {
         $verify = @($plan.Where({ $_.Complete }))
         Confirm-JwglWrittenRows $Context $User $verify
+        $summary.rosterReads++
         if ($Submit) {
             $classes = @(Get-JwglClasses -Year $Draft.year -Term $Draft.term -TermCode $Context.TermCode -Grades |
                 Where-Object { $_.Details.jxb_id -ceq $Context.ClassId })

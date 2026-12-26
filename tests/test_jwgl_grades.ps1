@@ -42,6 +42,7 @@ function New-Fixture([int]$Count) {
     $script:requests = [Collections.Generic.List[object]]::new()
     $script:reads = 0
     $script:changeAfter = 0
+    $script:changedIndex = -1
     $script:changeTo = '35'
     $script:ack = ''
     $script:failAfter = 0
@@ -68,7 +69,7 @@ function Get-JwglJson($Path, $Form, $Referer) {
         }
     }
     if ($script:changeAfter -eq $Form.submitTime) {
-        $script:students[-1].fxcjList[1].xmcj = $script:changeTo
+        $script:students[$script:changedIndex].fxcjList[1].xmcj = $script:changeTo
         if ($script:changeTo -ceq '0') {
             $script:students[-1].fxcjList[0].xmcj = '91'
             $script:students[-1].zpcj = $script:students[-1].bfzcj = '46'
@@ -78,8 +79,8 @@ function Get-JwglJson($Path, $Form, $Referer) {
     if ($script:ack) { return $script:ack }
     if ($Form.sftj) { '提交成功' } else { '保存成功' }
 }
-function Invoke-Fixture([switch]$Apply, [switch]$Submit, [switch]$CorrectExisting) {
-    Invoke-JwglGradeWrite $script:context $script:draft 'user' -Apply:$Apply -Submit:$Submit -CorrectExisting:$CorrectExisting
+function Invoke-Fixture([switch]$Apply, [switch]$Submit, [switch]$CorrectExisting, [switch]$SingleWriter) {
+    Invoke-JwglGradeWrite $script:context $script:draft 'user' -Apply:$Apply -Submit:$Submit -CorrectExisting:$CorrectExisting -SingleWriter:$SingleWriter
 }
 
 New-Fixture 5
@@ -293,4 +294,87 @@ Assert-Throws { Invoke-Fixture -Apply } '未能核实' # changed an initially ma
     $bodyJson = $bodyJson.Replace('ID2','ID3')
     Assert-Throws { Get-JwglGradeStudents $context 'T' -Rows $wanted } '重复'
 }
+# Count requests at the transport boundary, including actual roster JSON parsing.
+& {
+    $mockWrite = ${function:Get-JwglJson}
+    . "$scripts/queries.ps1"
+    . "$scripts/grade-protocol.ps1"
+    function Get-JwglGradeSchema { $script:schema }
+    function Invoke-JwglRequest($Path,$Body,$Referer) {
+        if ($Path -like '*/jscjlr_cxZkcj.html?*') {
+            $script:reads++
+            $json = ConvertTo-Json -InputObject $script:students -Depth 10 -Compress
+        } elseif ($Path -like '*/jscjlr_bcZkcj.html?*') {
+            if ($Body.ContainsKey('list[2].xh_id') -or $Body.maxSubmitNum -ne 2) {
+                throw 'write size exceeded'
+            }
+            $json = ConvertTo-Json -InputObject (& $mockWrite $Path $Body $Referer) -Compress
+        } else { throw "Unexpected endpoint $Path" }
+        return @{StatusCode=200;Content=$json}
+    }
+    foreach ($fast in $false,$true) {
+        New-Fixture 101
+        $draft.version = 2
+        foreach ($row in $students) {
+            $row.fxcjList[0].xmcj='91'
+            $row.fxcjList[1].xmcj='10'
+            $row.zpcj=$row.bfzcj='51'
+        }
+        foreach ($entry in $draft.entries) {
+            if ($entry.component -eq '平时') {
+                $entry | Add-Member -NotePropertyName expectedScore -NotePropertyValue '10'
+            }
+        }
+        $expectedReads = if ($fast) {12} else {52}
+        $preview = Invoke-Fixture -CorrectExisting -SingleWriter:$fast
+        Assert-Grade ($preview.plannedRosterReads -eq $expectedReads -and $preview.plannedWriteRequests -eq 51) 'request estimate'
+        Assert-Grade ($preview.rosterReads -eq 1 -and $reads -eq 1 -and !$requests.Count) 'preview has no writes'
+        $script:reads=0
+        $result = Invoke-Fixture -Apply -CorrectExisting -SingleWriter:$fast
+        Assert-Grade ($result.rosterReads -eq $reads -and $reads -eq $expectedReads) 'observed roster requests'
+        Assert-Grade ($result.writeRequests -eq 51 -and $requests.Count -eq 51 -and $result.studentsWritten -eq 101) 'same write count and total'
+        Assert-Grade (($requests.submitTime -join ',') -eq ((1..51) -join ',')) 'sequential real batch numbers'
+        Assert-Grade ($students.Where({$_.fxcjList[1].xmcj -ne '0' -or $_.zpcj -ne '46'}).Count -eq 0) 'all scores match'
+        $again = Invoke-Fixture -Apply -CorrectExisting -SingleWriter:$fast
+        Assert-Grade ($again.result -eq 'already-saved' -and $again.plannedRosterReads -eq 1 -and $again.writeRequests -eq 0 -and $requests.Count -eq 51) 'single no-op read'
+    }
+}
+
+foreach ($n in 1,2,9,10,11,20,21) {
+    New-Fixture $n
+    $result=Invoke-Fixture -Apply -SingleWriter
+    Assert-Grade ($reads -eq 1+[Math]::Ceiling($n/10) -and $requests.Count -eq [Math]::Ceiling($n/2)) "group boundary $n"
+}
+New-Fixture 14
+$script:changeAfter=5
+Assert-Throws { Invoke-Fixture -Apply -SingleWriter } '第 6 批'
+Assert-Grade ($requests.Count -eq 5 -and $reads -eq 2 -and $students[-1].fxcjList[1].xmcj -eq '35') 'detect conflict before writing any row of next group'
+
+New-Fixture 11
+$script:changeAfter=5
+$script:changeTo='0'
+$result = Invoke-Fixture -SingleWriter -Apply
+Assert-Grade ($result.alreadyMatched -eq 1 -and $result.studentsWritten -eq 10 -and $requests.Count -eq 5) 'no empty batch when next group already matched'
+
+New-Fixture 11
+$script:failAfter=4
+Assert-Throws { Invoke-Fixture -Apply -SingleWriter } '第 4 批.*本批分数已读回一致'
+Assert-Grade ($requests.Count -eq 4 -and $reads -eq 2) 'timeout reconciled once, never replayed'
+
+New-Fixture 11
+$null = Invoke-Fixture -Apply -SingleWriter
+$script:requests.Clear()
+$script:reads=0
+$script:changeAfter=1
+Assert-Throws { Invoke-Fixture -Apply -SingleWriter -Submit } '第 6 批'
+Assert-Grade ($reads -eq 6 -and $requests.Count -eq 5) 'formal submission remains strict'
+
+foreach ($n in 10,11) {
+    New-Fixture $n
+    $script:changeAfter=5
+    $script:changedIndex=0
+    Assert-Throws { Invoke-Fixture -Apply -SingleWriter } '复核失败|未能核实'
+    Assert-Grade ($requests.Count -eq 5 -and $reads -eq 2) 'detect earlier drift at group boundary or final reconciliation'
+}
+
 Write-Output "JWGL offline checks passed: $checks"

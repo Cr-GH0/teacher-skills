@@ -20,7 +20,8 @@ param(
     [hashtable]$Filters = @{},
     [hashtable]$Weights = @{},
     [hashtable]$GradeScales = @{},
-    [pscredential]$Credential
+    [pscredential]$Credential,
+    [switch]$SingleWriter
 )
 
 $ErrorActionPreference = 'Stop'
@@ -188,7 +189,11 @@ try {
         switch ($Action) {
             'grade-check' { $context.Summary | ConvertTo-Json -Compress }
             'grade-template' { Save-JwglGradeTemplate $context $OutFile | ConvertTo-Json -Compress }
-            default { Invoke-JwglGradeWrite $context $draft $Credential.UserName -Submit:($Action -eq 'grade-submit') -Apply:$Apply -CorrectExisting:$CorrectExisting | ConvertTo-Json -Depth 6 -Compress }
+            default {
+                Invoke-JwglGradeWrite $context $draft $Credential.UserName -Submit:($Action -eq 'grade-submit') `
+                    -Apply:$Apply -CorrectExisting:$CorrectExisting -SingleWriter:$SingleWriter |
+                    ConvertTo-Json -Depth 6 -Compress
+            }
         }
     }
 } finally {

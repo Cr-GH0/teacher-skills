@@ -110,7 +110,7 @@ function Get-JwglGradeStudents {
         tjpccjlrbj='0'; sfzdtskc='0'; drfs='' }
     if ($Rows.Count) {
         # The observed endpoint returns the full class. Materialize only requested rows
-        # in PowerShell on subsequent checks, without caching across writes.
+        # in PowerShell for each fresh checkpoint, including any prior rows to verify.
         $response = Invoke-JwglRequest $path -Body $form -Referer $Context.Referer
         if ($response.StatusCode -ne 200) { throw '无法读取成绩册。' }
         $wanted = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
