@@ -390,20 +390,36 @@ def _ensure_dependencies() -> None:
         raise RunnerError(f"Skill 安装包不完整：内置 HTTP 运行组件无法加载（{exc}）。") from exc
 
 
-def _load_runtime(data_dir: Path | None = None, profile_id: str | None = None) -> dict[str, Any]:
+def _catalog_context() -> dict[str, Any]:
+    """Read-only discovery needs only the local action definitions."""
     runtime_root = Path(__file__).resolve().parent / "runtime"
     if str(runtime_root) not in sys.path:
         sys.path.insert(0, str(runtime_root))
 
     from chaoxing_teacher_runtime.capabilities import ACTION_CATALOG
-    from chaoxing_teacher_runtime.cli import _run_action, build_parser
-    from chaoxing_teacher_runtime.config import Settings
-    from chaoxing_teacher_runtime.runtime import ActionRuntime, ActionRuntimeError
 
     def legacy_route_command(request: str) -> Any:
         from chaoxing_teacher_runtime.router import route_command
 
         return route_command(request)
+
+    return {"action_catalog": ACTION_CATALOG, "route_command": legacy_route_command}
+
+
+def _cli_parser(context: dict[str, Any]) -> argparse.ArgumentParser:
+    if "cli_parser" not in context:
+        from chaoxing_teacher_runtime.cli import _run_action, build_parser
+
+        context["cli_parser"] = build_parser()
+        context["run_cli_action"] = _run_action
+    return context["cli_parser"]
+
+
+def _load_runtime(data_dir: Path | None = None, profile_id: str | None = None) -> dict[str, Any]:
+    _ensure_dependencies()
+    context = _catalog_context()
+    from chaoxing_teacher_runtime.config import Settings
+    from chaoxing_teacher_runtime.runtime import ActionRuntime, ActionRuntimeError
 
     data_dir = data_dir or _default_data_dir()
     has_profile = profile_id is not None
@@ -421,10 +437,7 @@ def _load_runtime(data_dir: Path | None = None, profile_id: str | None = None) -
         "data_dir": data_dir,
         "profile_id": profile_id,
         "account": _account_metadata(data_dir, profile_id) if has_profile else {},
-        "action_catalog": ACTION_CATALOG,
-        "cli_parser": build_parser(),
-        "run_cli_action": _run_action,
-        "route_command": legacy_route_command,
+        **context,
         "runtime_error": ActionRuntimeError,
     }
 
@@ -654,6 +667,8 @@ def _command_names_from_test(test: ast.expr) -> set[str]:
 
 
 def _command_action_hints(context: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
+    if "_command_hints" in context:
+        return context["_command_hints"]
     runner = context.get("run_cli_action")
     catalog = context.get("action_catalog", ())
     if runner is None or not catalog:
@@ -683,6 +698,7 @@ def _command_action_hints(context: dict[str, Any]) -> dict[str, list[dict[str, A
         for command in commands:
             if _is_teacher_command(command):
                 result[command] = summaries
+    context["_command_hints"] = result
     return result
 
 
@@ -693,7 +709,7 @@ def _page(items: list[Any], offset: int, limit: int) -> tuple[list[Any], int, in
 
 
 def _catalog(context: dict[str, Any], query: str, offset: int, limit: int) -> dict[str, Any]:
-    subparsers, choices = _subcommands(context["cli_parser"])
+    subparsers, choices = _subcommands(_cli_parser(context))
     action_hints = _command_action_hints(context)
     query = query.strip()
     entries: list[tuple[int, dict[str, Any], list[str]]] = []
@@ -739,7 +755,7 @@ def _describe(context: dict[str, Any], command: str) -> dict[str, Any]:
             "scope": "teacher",
             "message": "此 Skill 不执行学生端学习、作答、考试、自测或学习记录操作。",
         }
-    subparsers, choices = _subcommands(context["cli_parser"])
+    subparsers, choices = _subcommands(_cli_parser(context))
     parser = choices.get(command)
     if parser is None:
         return {"status": "unknown_command", "command": command}
@@ -758,7 +774,9 @@ def _capabilities(context: dict[str, Any], query: str, offset: int, limit: int) 
     actions = [item for item in context["action_catalog"] if _is_teacher_action(item.name)]
     ranked = []
     for action in actions:
-        score, _ = _text_match_score(query, json.dumps(action.to_dict(), ensure_ascii=False))
+        score = 0
+        if query:
+            score, _ = _text_match_score(query, json.dumps(action.to_dict(), ensure_ascii=False))
         if query and score <= 0:
             continue
         ranked.append((score, action))
@@ -794,23 +812,14 @@ def _selectable_actions(context: dict[str, Any]) -> list[Any]:
     ]
 
 
-def _action_command_adapters(context: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
-    subparsers, choices = _subcommands(context["cli_parser"])
+def _action_command_adapters(context: dict[str, Any], action_id: str) -> list[dict[str, Any]]:
+    subparsers, choices = _subcommands(_cli_parser(context))
     action_hints = _command_action_hints(context)
-    result: dict[str, list[dict[str, Any]]] = {}
+    result = []
     for command, actions in action_hints.items():
-        parser = choices.get(command)
-        if parser is None:
-            continue
-        description = _command_description(subparsers, command, parser)
-        adapter = {
-            "command_id": command,
-            "arguments": description["arguments"],
-        }
-        for action in actions:
-            action_id = str(action.get("name") or "")
-            if action_id and _is_teacher_action(action_id) and action_id not in CONTROL_ACTIONS:
-                result.setdefault(action_id, []).append(adapter)
+        if command in choices and any(action.get("name") == action_id for action in actions):
+            description = _command_description(subparsers, command, choices[command])
+            result.append({"command_id": command, "arguments": description["arguments"]})
     return result
 
 
@@ -824,13 +833,10 @@ def _domains(context: dict[str, Any], query: str, offset: int, limit: int) -> di
     entries: list[tuple[int, dict[str, Any]]] = []
     for domain, actions in grouped.items():
         actions.sort(key=lambda item: item.name)
+        rendered = {item.name: item.to_dict() for item in actions} if query else {}
         searchable = json.dumps(
-            {
-                "domain": domain,
-                "actions": [item.to_dict() for item in actions],
-            },
-            ensure_ascii=False,
-        )
+            {"domain": domain, "actions": list(rendered.values())}, ensure_ascii=False
+        ) if query else ""
         score, matched = _text_match_score(query, searchable)
         hint_score, matched_hints = _domain_hint_score(query, domain)
         score += hint_score
@@ -842,7 +848,7 @@ def _domains(context: dict[str, Any], query: str, offset: int, limit: int) -> di
             example_actions = sorted(
                 actions,
                 key=lambda item: (
-                    -_text_match_score(query, json.dumps(item.to_dict(), ensure_ascii=False))[0],
+                    -_text_match_score(query, json.dumps(rendered[item.name], ensure_ascii=False))[0],
                     item.name,
                 ),
             )
@@ -960,7 +966,7 @@ def _intent(context: dict[str, Any], payload: dict[str, Any]) -> dict[str, Any]:
             "selection_basis": "exact_action_id",
             "intent": normalized,
             "action": action.to_dict(),
-            "parameter_adapters": _action_command_adapters(context).get(action.name, []),
+            "parameter_adapters": _action_command_adapters(context, action.name),
             "execution": {
                 "operation": "action",
                 "payload": {"action": action.name, "parameters": parameters},
@@ -1138,8 +1144,9 @@ async def _login(context: dict[str, Any], payload: dict[str, Any]) -> dict[str, 
             }
         session_result = await context["runtime"].execute("session.check")
         session_payload = session_result.get("result", {})
-        if (session_result.get("status") != "ok" or not isinstance(session_payload, dict)
-                or session_payload.get("logged_in") is not True):
+        if session_result.get("status") != "ok":
+            return session_result
+        if not isinstance(session_payload, dict) or session_payload.get("logged_in") is not True:
             return {"status": "login_required", "session": session_result}
         verified = login_result.get("result") or {}
         conflict = _identity_conflict(verified, session_result)
@@ -1165,55 +1172,41 @@ async def _login(context: dict[str, Any], payload: dict[str, Any]) -> dict[str, 
         password = ""
 
 
+def _login_required() -> dict[str, Any]:
+    return {
+        "status": "login_required",
+        "action": "session.check",
+        "result": {"logged_in": False, "reason": "no_saved_session"},
+        "next_prompt": "使用教师已提供的登录信息，只询问缺项，登录后继续原请求。",
+    }
+
+
 async def _session(context: dict[str, Any]) -> dict[str, Any]:
-    cookie_file = context["settings"].cookie_file
-    if cookie_file is None or not cookie_file.exists():
-        return {
-            "status": "login_required",
-            "action": "session.check",
-            "result": {"logged_in": False, "reason": "no_saved_session"},
-            "next_prompt": "使用教师已提供的登录信息，只询问缺项，登录后继续原请求。",
-        }
+    cookie = context["settings"].cookie_file
+    if cookie is None or not cookie.is_file():
+        return _login_required()
+    return await _check_session(context)
+
+
+async def _check_session(context: dict[str, Any]) -> dict[str, Any]:
     result = await context["runtime"].execute("session.check")
+    if result.get("status") != "ok":
+        # A transport error or platform verification request is not an expired login.
+        return result
+    payload = result.get("result")
+    if not isinstance(payload, dict) or not isinstance(payload.get("logged_in"), bool):
+        return {"status": "error", "action": "session.check", "error": "会话状态缺少有效登录标记。"}
+    if not payload["logged_in"]:
+        return _attach_account({**_login_required(), "result": payload}, context)
     conflict = _identity_conflict(context.get("account") or {}, result)
     if conflict:
         return conflict
-    session_payload = result.get("result", {})
-    if not isinstance(session_payload, dict) or session_payload.get("logged_in") is not True:
-        return _attach_account(
-            {
-                "status": "login_required",
-                "action": "session.check",
-                "result": session_payload,
-                "next_prompt": "使用教师已提供的登录信息，只询问缺项，登录后继续原请求。",
-            },
-            context,
-        )
-    result["account"] = context.get("account", {})
-    return result
+    return {**result, "account": context.get("account", {})}
 
 
 async def _login_requirement(context: dict[str, Any]) -> dict[str, Any] | None:
-    result = await context["runtime"].execute("session.check")
-    conflict = _identity_conflict(context.get("account") or {}, result)
-    if conflict:
-        return conflict
-    session_payload = result.get("result", {})
-    if (
-        result.get("status") == "ok"
-        and isinstance(session_payload, dict)
-        and session_payload.get("logged_in") is True
-    ):
-        return None
-    return _attach_account(
-        {
-            "status": "login_required",
-            "action": "session.check",
-            "result": session_payload,
-            "next_prompt": "使用教师已提供的登录信息，只询问缺项，登录后继续原请求。",
-        },
-        context,
-    )
+    result = await _check_session(context)
+    return None if result.get("status") == "ok" else result
 
 
 def _logout(data_dir: Path, profile_id: str | None) -> dict[str, Any]:
@@ -1242,7 +1235,7 @@ async def _invoke(context: dict[str, Any], payload: dict[str, Any]) -> dict[str,
         }
     if not isinstance(arguments, list) or not all(isinstance(item, str) for item in arguments):
         raise RunnerError("invoke.arguments 必须是字符串数组。")
-    parser = context["cli_parser"]
+    parser = _cli_parser(context)
     stderr = io.StringIO()
     try:
         with contextlib.redirect_stderr(stderr):
@@ -1368,7 +1361,6 @@ def main(argv: list[str] | None = None) -> int:
     secrets: tuple[str, ...] = ()
     try:
         args = _runner_parser().parse_args(argv)
-        _ensure_dependencies()
         payload: dict[str, Any] = {}
         if args.operation in {"invoke", "intent", "plan", "execute", "action"}:
             payload = _read_payload(args.input_json)
@@ -1377,7 +1369,6 @@ def main(argv: list[str] | None = None) -> int:
             secrets = (str(payload.get("password") or ""),)
 
         stateless = {
-            "doctor",
             "catalog",
             "capabilities",
             "domains",
@@ -1385,11 +1376,13 @@ def main(argv: list[str] | None = None) -> int:
             "intent",
             "plan",
         }
-        if args.operation in stateless:
-            context = _load_runtime()
-            if args.operation == "doctor":
-                result = _doctor(context)
-            elif args.operation == "catalog":
+        if args.operation == "doctor":
+            directory = _default_data_dir()
+            profile = _target_profile(directory, args.account)
+            result = _doctor(_load_runtime(directory, profile))
+        elif args.operation in stateless:
+            context = _catalog_context()
+            if args.operation == "catalog":
                 result = _catalog(context, args.query, args.offset, args.limit)
             elif args.operation == "capabilities":
                 result = _capabilities(context, args.query, args.offset, args.limit)
@@ -1404,7 +1397,9 @@ def main(argv: list[str] | None = None) -> int:
         else:
             data_dir = _writable_data_dir()
             with _data_lock(data_dir):
-                active_profile = _target_profile(data_dir, args.account)
+                active_profile = (
+                    None if args.operation == "login" else _target_profile(data_dir, args.account)
+                )
                 if args.operation == "login":
                     username = str(payload.get("username") or "").strip()
                     profile_id = _profile_id(username)
@@ -1415,27 +1410,13 @@ def main(argv: list[str] | None = None) -> int:
                     result = asyncio.run(_login(context, payload))
                 elif args.operation == "logout":
                     result = _logout(data_dir, active_profile)
-                elif args.operation == "session":
-                    if active_profile is None:
-                        result = {
-                            "status": "login_required",
-                            "action": "session.check",
-                            "result": {"logged_in": False, "reason": "no_saved_session"},
-                            "next_prompt": "使用教师已提供的登录信息，只询问缺项，登录后继续原请求。",
-                        }
-                    else:
-                        context = _load_runtime(data_dir, active_profile)
-                        result = asyncio.run(_session(context))
                 elif active_profile is None:
-                    result = {
-                        "status": "login_required",
-                        "action": "session.check",
-                        "result": {"logged_in": False, "reason": "no_saved_session"},
-                        "next_prompt": "使用教师已提供的登录信息，只询问缺项，登录后继续原请求。",
-                    }
+                    result = _login_required()
                 else:
                     context = _load_runtime(data_dir, active_profile)
-                    if args.operation == "invoke":
+                    if args.operation == "session":
+                        result = asyncio.run(_session(context))
+                    elif args.operation == "invoke":
                         result = asyncio.run(_invoke(context, payload))
                     elif args.operation == "execute":
                         result = asyncio.run(

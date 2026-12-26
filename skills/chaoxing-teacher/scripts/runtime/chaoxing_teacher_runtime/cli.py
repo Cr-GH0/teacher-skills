@@ -5,11 +5,13 @@ import asyncio
 import json
 import sys
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from .api import ChaoxingAPI, load_cookie_records
 from .config import Settings
-from .runtime import ActionRuntime, ActionRuntimeError
+from .models import ActionRuntimeError
+
+if TYPE_CHECKING:
+    from .runtime import ActionRuntime
 
 
 def _configure_output() -> None:
@@ -73,6 +75,8 @@ def _parse_permission_changes(values: list[str]) -> dict[str, bool | int]:
 
 
 def _doctor(settings: Settings, live: bool) -> dict[str, Any]:
+    from .api import ChaoxingAPI, load_cookie_records
+
     cookie_exists = bool(settings.cookie_file and settings.cookie_file.exists())
     cookie_count = 0
     cookie_error = ""
@@ -9327,6 +9331,8 @@ async def _run_action(args: argparse.Namespace, runtime: ActionRuntime) -> dict[
 
 
 def main() -> None:
+    from .runtime import ActionRuntime
+
     _configure_output()
     parser = build_parser()
     args = parser.parse_args()

@@ -12,6 +12,7 @@ param(
     [string]$InputFile,
     [string]$DraftFile,
     [switch]$Apply,
+    [switch]$CorrectExisting,
     [string]$Module,
     [string]$RecordId,
     [string]$Reason,
@@ -26,6 +27,7 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'queries.ps1')
 
 $writing = $Action -in 'grade-save','grade-submit'
+if ($CorrectExisting -and $Action -ne 'grade-save') { throw '-CorrectExisting 只适用于 grade-save。' }
 if ($Apply -and !$writing -and $Action -ne 'module-action') { throw '-Apply only applies to a write command.' }
 if ($writing -or $Action -eq 'grade-enter') {
     . (Join-Path $PSScriptRoot 'grade-draft.ps1')
@@ -40,6 +42,7 @@ if ($writing) {
         throw 'Grade save and submit take their target from the draft.'
     }
     $draft = Read-JwglDraft $DraftFile
+    if ($CorrectExisting -and $draft.version -ne 2) { throw '定向更正需要含原成绩列的草稿。' }
     $Year = $draft.year
     $Term = $draft.term
     $Class = $draft.teachingClass
@@ -179,7 +182,7 @@ try {
         switch ($Action) {
             'grade-check' { $context.Summary | ConvertTo-Json -Compress }
             'grade-template' { Save-JwglGradeTemplate $context $OutFile | ConvertTo-Json -Compress }
-            default { Invoke-JwglGradeWrite $context $draft $Credential.UserName -Submit:($Action -eq 'grade-submit') -Apply:$Apply | ConvertTo-Json -Compress }
+            default { Invoke-JwglGradeWrite $context $draft $Credential.UserName -Submit:($Action -eq 'grade-submit') -Apply:$Apply -CorrectExisting:$CorrectExisting | ConvertTo-Json -Depth 6 -Compress }
         }
     }
 } finally {

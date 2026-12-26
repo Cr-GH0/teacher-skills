@@ -870,3 +870,65 @@ def test_session_mismatch_does_not_label_or_use_another_account(tmp_path):
         assert result["status"] == "login_required"
         assert result["result"]["reason"] == "account_mismatch"
         assert "account" not in result
+
+
+@pytest.mark.parametrize("args", [
+    ["domains"], ["capabilities", "--query", "作业"],
+    ["intent", "--input-json", '{"domain":"homework","keywords":["作业"]}'],
+])
+def test_discovery_does_not_initialize_http_or_cli(args, monkeypatch, capsys):
+    runner = _load_runner()
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("local discovery should not initialize CLI, HTTP or account state")
+
+    for attribute in ("_cli_parser", "_ensure_dependencies", "_target_profile", "_load_runtime"):
+        monkeypatch.setattr(runner, attribute, unexpected)
+    assert runner.main(args) == 0
+    assert json.loads(capsys.readouterr().out)["status"] in {"ok", "candidates"}
+
+
+@pytest.mark.parametrize("status", ["verification_required", "error", "busy"])
+def test_check_failure_does_not_trigger_another_login_or_business_call(status):
+    runner = _load_runner()
+
+    class Unavailable:
+        async def execute(self, action, *args, **kwargs):
+            assert action == "session.check"
+            return {"status": status, "message": "test"}
+
+    response = asyncio.run(runner._execute_action(
+        {"runtime": Unavailable()}, {"action": "notices.send", "parameters": {}}
+    ))
+    assert response == {"status": status, "message": "test"}
+
+
+def test_doctor_uses_selected_profile_without_contacting_platform(tmp_path, monkeypatch, capsys):
+    runner = _load_runner()
+    monkeypatch.setenv("CHAOXING_TEACHER_DATA_DIR", str(tmp_path))
+    first = runner._profile_id("first")
+    runner._activate_profile(tmp_path, first, "first", "A")
+    runner._activate_profile(tmp_path, runner._profile_id("second"), "second", "B")
+    (runner._profile_dir(tmp_path, first) / "cookies.json").write_text("{}", encoding="utf-8")
+    assert runner.main(["--account=first", "doctor"]) == 0
+    info = json.loads(capsys.readouterr().out)
+    assert info["active_account"]["account_name"] == "A"
+    assert info["session_exists"] is True
+    assert runner._active_profile_id(tmp_path) == runner._profile_id("second")
+
+
+@pytest.mark.parametrize("args", [
+    ["intent", "--input-json", '{"action_id":"notices.send"}'],
+    ["describe", "courses"], ["catalog", "--query", "作业"],
+])
+def test_cli_discovery_works_in_isolated_process_without_http_modules(args):
+    program = """
+import runpy, sys
+runner = runpy.run_path(sys.argv[1])
+assert runner["main"](sys.argv[2:]) == 0
+assert "chaoxing_teacher_runtime.api" not in sys.modules
+assert "chaoxing_teacher_runtime.runtime" not in sys.modules
+assert "requests" not in sys.modules
+"""
+    output = subprocess.check_output([sys.executable, "-BS", "-c", program, str(RUNNER), *args])
+    assert json.loads(output)["status"] in {"ok", "selected"}

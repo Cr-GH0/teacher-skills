@@ -12,12 +12,8 @@ from .api import (
 from .approval import ConfirmationError, ConfirmationGate
 from .capabilities import ACTION_BY_NAME, capability_report
 from .config import Settings
-from .models import CapabilityState
+from .models import ActionRuntimeError, CapabilityState
 from .notice_files import file_manifest
-
-
-class ActionRuntimeError(RuntimeError):
-    pass
 
 
 class ActionRuntime:

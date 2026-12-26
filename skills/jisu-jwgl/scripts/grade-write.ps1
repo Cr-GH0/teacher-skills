@@ -1,5 +1,17 @@
+function Get-JwglComponentIndex {
+    param([array]$Cells, [int]$ExpectedCount)
+    $index = [Collections.Generic.Dictionary[string,object]]::new([StringComparer]::Ordinal)
+    foreach ($cell in $Cells) {
+        $id = [string]$cell.xmbl_id
+        if (!$id -or !$index.TryAdd($id, $cell)) { throw '系统中存在缺失或重复的学生成绩分项。' }
+    }
+    if ($index.Count -ne $ExpectedCount) { throw '系统分项数量与计划不一致。' }
+    return $index
+}
+
 function Get-JwglGradePlan {
-    param($Draft, $Schema, [array]$Students, [switch]$Submit)
+    param($Draft, $Schema, [array]$Students, [switch]$Submit, [switch]$CorrectExisting)
+    if ($CorrectExisting -and ($Submit -or $Draft.version -ne 2)) { throw '定向更正只适用于带原成绩的保存草稿。' }
     if ($Schema.Completed) { throw '本教学班成绩已提交或锁定。' }
     $draftStudents = [Collections.Generic.Dictionary[string,object]]::new([StringComparer]::Ordinal)
     foreach ($entry in $Draft.entries) {
@@ -8,7 +20,7 @@ function Get-JwglGradePlan {
         }
         $draftStudents[$entry.student].Add($entry.component, $entry)
     }
-    if ($draftStudents.Count -ne $Students.Count) { throw '草稿须覆盖教学班全部学生。' }
+    if (!$Students.Count -or $draftStudents.Count -ne $Students.Count) { throw '草稿须覆盖教学班全部学生。' }
     $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
     $seenIds = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
     $plan = @(foreach ($student in $Students) {
@@ -28,14 +40,16 @@ function Get-JwglGradePlan {
         if ($entries.Count -ne $Schema.Components.Count -or @($student.fxcjList).Count -ne $Schema.Components.Count) {
             throw '草稿和系统分项数量不一致。'
         }
+        $byComponent = Get-JwglComponentIndex $student.fxcjList $Schema.Components.Count
         $total = 0d
+        $needsSave = $false
+        $hasConflict = $false
         $cells = @(foreach ($component in $Schema.Components) {
             if (!$entries.ContainsKey($component.Name)) { throw '草稿缺少系统中的成绩分项或分项名称不一致。' }
             $entry = $entries[$component.Name]
             if ($entry.name -cne [string]$student.xm) { throw '教务名单与草稿中同一学号的姓名不一致。' }
-            $live = @($student.fxcjList | Where-Object { [string]$_.xmbl_id -ceq $component.Id })
-            if ($live.Count -ne 1) { throw '系统中存在缺失或重复的学生成绩分项。' }
-            $cell = $live[0]
+            $cell = $byComponent[$component.Id]
+            if ($null -eq $cell) { throw '系统中缺少计划所需的成绩分项。' }
             if ([string]$cell.jdxbl_id -cne $component.Id -or $cell.sfklrcj -ne '1' -or
                 $cell.sfyxlrcj -eq '0' -or $cell.sfzs -eq '0' -or [string]$cell.cjlrfs -notin '','1' -or
                 [string]$cell.cjlrjzdm -notin '','4' -or [string]$cell.ksbzbj -notin '','0' -or $cell.xmcjbz -or
@@ -44,26 +58,39 @@ function Get-JwglGradePlan {
                 throw '有学生的分项不可录入，或其计分方式与教学班配置不一致。'
             }
             $value = ConvertTo-JwglScore $entry.score
-            $max = if ($cell.cjlrmf) { ConvertTo-JwglScore ([string]$cell.cjlrmf) } else { 100d }
+            $max = if (([string]$cell.cjlrmf).Length) { ConvertTo-JwglScore ([string]$cell.cjlrmf) } else { 100d }
             if ($max -ne 100 -or [decimal]::Round($value, $Schema.Decimals) -ne $value) {
                 throw '分项须采用百分满分，且成绩须符合系统的小数位数。'
             }
-            $savedValue = [string]$cell.xmcj
-            $changed = !$savedValue
-            if ($savedValue -and (ConvertTo-JwglScore $savedValue) -ne $value) {
-                throw '本脚本不覆盖与草稿不同的已录分数，当前写入已停止。'
+            $savedText = [string]$cell.xmcj
+            $saved = if ($savedText.Length) { ConvertTo-JwglScore $savedText } else { $null }
+            $expected = [string]$entry.expectedScore
+            $changed = $null -eq $saved -or $saved -ne $value
+            $conflict = $false
+            if ($changed) {
+                if ($Submit) { throw '正式提交前须先保存草稿中的全部分项。' }
+                if ($expected.Length) {
+                    # A re-run already at the target is a no-op. Missing or stale baselines never match.
+                    $conflict = !$CorrectExisting -or $null -eq $saved -or (ConvertTo-JwglScore $expected) -ne $saved
+                } else {
+                    # Correction mode must not fill unrelated empty grades from a full-class draft.
+                    $conflict = $CorrectExisting -or $null -ne $saved
+                }
+                if ($conflict) { $hasConflict = $true } else { $needsSave = $true }
             }
-            if ($Submit -and $changed) { throw '正式提交前须先保存草稿中的全部分项。' }
             $total += $value * $component.Weight / 100d
-            [pscustomobject]@{ Id=$component.Id; Last=$component.Last; Score=$value; Changed=$changed }
+            [pscustomobject]@{
+                Id=$component.Id; Name=$component.Name; Last=$component.Last; Score=$value
+                Saved=$saved; Expected=$expected; Changed=$changed; Conflict=$conflict
+            }
         })
         $total = [decimal]::Round($total, 0, [MidpointRounding]::AwayFromZero)
-        $needsSave = @($cells | Where-Object Changed).Count -gt 0
-        if (!$needsSave -and ((ConvertTo-JwglScore ([string]$student.zpcj)) -ne $total -or
+        if (!$needsSave -and !$hasConflict -and ((ConvertTo-JwglScore ([string]$student.zpcj)) -ne $total -or
             (ConvertTo-JwglScore ([string]$student.bfzcj)) -ne $total)) {
             throw '系统已保存的总评与草稿分项计算不一致。'
         }
-        [pscustomobject]@{ Id=$id; Number=$number; Total=$total; Cells=$cells; Changed=$needsSave }
+        [pscustomobject]@{ Id=$id; Number=$number; Total=$total; Cells=$cells
+            Changed=$needsSave; Conflict=$hasConflict; SourceEntries=$entries.Values }
     })
     return ,$plan
 }
@@ -82,6 +109,7 @@ function New-JwglGradeForm {
     }
     for ($i = 0; $i -lt $Rows.Count; $i++) {
         $row = $Rows[$i]
+        if ($row.Conflict) { throw '成绩计划存在未解决的冲突。' }
         $prefix = "list[$i]"
         $form["$prefix.xh_id"] = $row.Id
         $form["$prefix.zpcj"] = $row.Total.ToString([cultureinfo]::InvariantCulture)
@@ -113,29 +141,71 @@ function Test-JwglGradeReadback {
             (ConvertTo-JwglScore ([string]$actual.bfzcj)) -ne $row.Total) {
             throw '读回的学号、总评或备注与计划不一致。'
         }
+        $byComponent = Get-JwglComponentIndex $actual.fxcjList $row.Cells.Count
         foreach ($cell in $row.Cells) {
-            $values = @($actual.fxcjList | Where-Object { [string]$_.xmbl_id -ceq $cell.Id })
-            if ($values.Count -ne 1 -or (ConvertTo-JwglScore ([string]$values[0].xmcj)) -ne $cell.Score -or $values[0].xmcjbz) {
+            $value = $byComponent[$cell.Id]
+            if ($null -eq $value -or (ConvertTo-JwglScore ([string]$value.xmcj)) -ne $cell.Score -or $value.xmcjbz) {
                 throw '读回的分项成绩与计划不一致。'
             }
         }
     }
 }
 
+function Test-JwglCorrectionBatch {
+    param([array]$Rows, [array]$Students, $Schema, [int]$Batch, [int]$Offset)
+    # Validate only the upcoming batch. Ordering can change between requests.
+    $byId = [Collections.Generic.Dictionary[string,object]]::new([StringComparer]::Ordinal)
+    foreach ($student in $Students) { $byId.Add([string]$student.xh_id, $student) }
+    $subset = @(foreach ($row in $Rows) {
+        $current = $byId[$row.Id]
+        if (!$current -or $current.xh -cne $row.Number) {
+            throw "第 $Batch 批名单变化，本批未发送。前 $Offset 人请求已获成功响应。"
+        }
+        $current
+    })
+    $draft = @{version=2; entries=@(foreach ($row in $Rows) { $row.SourceEntries }) }
+    $fresh = Get-JwglGradePlan $draft $Schema $subset -CorrectExisting
+    for ($i = 0; $i -lt $Rows.Count; $i++) {
+        for ($k = 0; $k -lt $Rows[$i].Cells.Count; $k++) {
+            if ($fresh[$i].Cells[$k].Saved -ne $Rows[$i].Cells[$k].Saved) {
+                throw "第 $Batch 批原成绩已变化，本批未发送。前 $Offset 人请求已获成功响应。"
+            }
+        }
+    }
+}
+
+
 function Invoke-JwglGradeWrite {
-    param($Context, $Draft, [string]$User, [switch]$Submit, [switch]$Apply)
+    param($Context, $Draft, [string]$User, [switch]$Submit, [switch]$Apply, [switch]$CorrectExisting)
     if ($Context.Summary.gradeStatus -in '未设置分项','提交','已提交','锁定') {
         throw "本教学班状态为「$($Context.Summary.gradeStatus)」，无法执行写入。"
     }
     $schema = Get-JwglGradeSchema $Context $User
     $students = Get-JwglGradeStudents $Context $User
-    $plan = Get-JwglGradePlan $Draft $schema $students -Submit:$Submit
+    $plan = Get-JwglGradePlan $Draft $schema $students -Submit:$Submit -CorrectExisting:$CorrectExisting
     if ($Submit) { Test-JwglSubmitPrerequisites $Context $User }
-    $rows = if ($Submit) { $plan } else { @($plan | Where-Object Changed) }
-    $rows = @($rows)
+    $rows = $plan
+    if (!$Submit) { $rows = @($plan.Where({ $_.Changed })) }
     $mode = if ($Submit) { 'submit' } else { 'save' }
+    $conflicts = [Collections.Generic.List[object]]::new()
+    $corrections = [Collections.Generic.List[object]]::new()
+    foreach ($row in $plan) {
+        foreach ($cell in $row.Cells) {
+            if (!$cell.Changed -or (!$cell.Conflict -and $null -eq $cell.Saved)) { continue }
+            $diff = [pscustomobject]@{ student=$row.Number; component=$cell.Name
+                current=$cell.Saved; expected=$cell.Expected; target=$cell.Score }
+            if ($cell.Conflict) { $conflicts.Add($diff) } else { $corrections.Add($diff) }
+        }
+    }
     $summary = [ordered]@{ operation=$mode; teachingClass=$Draft.teachingClass; students=$plan.Count
-        components=@($schema.Components.Name); studentsToWrite=$rows.Count }
+        components=@($schema.Components.Name); studentsToWrite=$rows.Count
+        conflicts=$conflicts.ToArray(); corrections=$corrections.ToArray() }
+    if ($conflicts.Count) {
+        if ($Apply) { throw "共 $($conflicts.Count) 处分数冲突，未发送写入请求。预览可查看全部差异。" }
+        $summary.studentsToWrite = 0
+        $summary.result = 'conflict'
+        return [pscustomobject]$summary
+    }
     if (!$Apply -or !$rows.Count) {
         $summary.result = if (!$Apply) { 'preview' } else { 'already-saved' }
         return [pscustomobject]$summary
@@ -143,17 +213,35 @@ function Invoke-JwglGradeWrite {
 
     $action = if ($Submit) { 'tj' } else { 'bc' }
     $path = "/jwglxt/cjlrgl/jscjlr_${action}Zkcj.html?gnmkdm=N302505"
+    $batch = 0
     for ($offset = 0; $offset -lt $rows.Count; $offset += $schema.BatchSize) {
         $last = [Math]::Min($rows.Count, $offset + $schema.BatchSize) - 1
-        $batch = [int]($offset / $schema.BatchSize) + 1
-        $form = New-JwglGradeForm $Context $schema $rows[$offset..$last] $User $rows.Count $batch -Submit:$Submit
+        $batch++
+        $batchRows = $rows[$offset..$last]
+        if ($CorrectExisting -and $offset -gt 0) {
+            $live = Get-JwglGradeStudents $Context $User
+            Test-JwglCorrectionBatch $batchRows $live $schema $batch $offset
+        }
+        $form = New-JwglGradeForm $Context $schema $batchRows $User $rows.Count $batch -Submit:$Submit
         try {
             $reply = Get-JwglJson $path $form $Context.Referer
             if ($reply -isnot [string] -or $reply -notmatch '^(?:成绩)?(?:保存|提交)?成功[。！!\s]*$') {
                 throw '系统未明确确认成功。'
             }
         } catch {
-            throw "成绩操作停在第 $batch 批。服务器状态可能已改变，请先核对已录成绩和录入状态，再决定后续操作。"
+            # A timeout can occur after the server persisted the batch. Never replay a write.
+            $state = '本批结果尚未核实'
+            try {
+                $live = Get-JwglGradeStudents $Context $User
+                $ids = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+                foreach ($item in $batchRows) { [void]$ids.Add($item.Id) }
+                $observed = @($live.Where({ $ids.Contains([string]$_.xh_id) }))
+                Test-JwglGradeReadback $batchRows $observed
+                $state = '本批分数已读回一致'
+            } catch {
+                $state = '本批分数未能完整核实'
+            }
+            throw "成绩操作停在第 $batch 批，前 $offset 人请求已获成功响应。$state，未重发。请核对实际录入及提交状态。"
         }
     }
     try {
@@ -166,7 +254,7 @@ function Invoke-JwglGradeWrite {
             }
         }
     } catch {
-        throw '请求已发出，但无法核实全部成绩或最终状态。请先查询教务实况，再决定后续操作。'
+        throw "请求已发出，未能核实全部成绩或最终状态。$($_.Exception.Message)"
     }
     $summary.result = if ($Submit) { 'submitted' } else { 'saved' }
     return [pscustomobject]$summary

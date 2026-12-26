@@ -5,6 +5,10 @@ from enum import StrEnum
 from typing import Any
 
 
+class ActionRuntimeError(RuntimeError):
+    """An invalid action or its inputs, independent of the HTTP transport."""
+
+
 class ActionRisk(StrEnum):
     READ = "read"
     NAVIGATE = "navigate"

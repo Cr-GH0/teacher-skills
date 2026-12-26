@@ -21,7 +21,12 @@ function ConvertTo-JwglDraftRows {
         }
         if (!$seen.Add($id + [char]0 + $component)) { throw "第 $($i + 1) 条记录的学号和分项重复。" }
         $score = ConvertTo-JwglScore ([string]$entry.score)
-        [pscustomobject]@{ student=$id; name=$name; component=$component; score=$score.ToString([cultureinfo]::InvariantCulture) }
+        $row = [ordered]@{ student=$id; name=$name; component=$component; score=$score.ToString([cultureinfo]::InvariantCulture) }
+        $expected = ([string]$entry.expectedScore).Trim()
+        if ($expected.Length) {
+            $row.expectedScore = (ConvertTo-JwglScore $expected).ToString([cultureinfo]::InvariantCulture)
+        }
+        [pscustomobject]$row
     }
 }
 
@@ -31,14 +36,16 @@ function Save-JwglDraft {
         throw '成绩草稿须指定包含学年学期的完整教学班名称。'
     }
     $inputRows = @(Import-Csv -LiteralPath $Source -Encoding utf8)
-    if (!$inputRows.Count -or (@($inputRows[0].PSObject.Properties.Name) -join ',') -cne '学号,姓名,分项,成绩') {
-        throw 'CSV 表头须为 学号,姓名,分项,成绩，文件须有成绩记录。'
+    $header = @($inputRows[0].PSObject.Properties.Name) -join ','
+    if (!$inputRows.Count -or $header -cnotin '学号,姓名,分项,成绩','学号,姓名,分项,成绩,原成绩') {
+        throw 'CSV 表头为 学号,姓名,分项,成绩，可选末列为 原成绩。文件须有成绩记录。'
     }
     $entries = @($inputRows | ForEach-Object {
-        [pscustomobject]@{ student=$_.学号; name=$_.姓名; component=$_.分项; score=$_.成绩 }
+        [pscustomobject]@{ student=$_.学号; name=$_.姓名; component=$_.分项; score=$_.成绩; expectedScore=$_.原成绩 }
     })
     $grades = @(ConvertTo-JwglDraftRows $entries)
-    $draft = [ordered]@{ version=1; year=$Year; term=$Term; teachingClass=$Class; entries=$grades }
+    $version = if ($header.EndsWith(',原成绩')) { 2 } else { 1 }
+    $draft = [ordered]@{ version=$version; year=$Year; term=$Term; teachingClass=$Class; entries=$grades }
     Write-JwglFile $Path ([Text.Encoding]::UTF8.GetBytes(($draft | ConvertTo-Json -Depth 5)))
     [pscustomobject]@{ output=$Path; teachingClass=$Class; entries=$grades.Count }
 }
@@ -46,7 +53,7 @@ function Save-JwglDraft {
 function Read-JwglDraft {
     param([string]$Path)
     $draft = Get-Content -LiteralPath $Path -Raw -Encoding utf8 | ConvertFrom-Json -Depth 8
-    if ($draft.version -ne 1 -or [string]$draft.year -notmatch '^\d{4}-\d{4}$' -or
+    if ($draft.version -notin 1,2 -or [string]$draft.year -notmatch '^\d{4}-\d{4}$' -or
         [string]$draft.term -notmatch '^[123]$' -or
         !([string]$draft.teachingClass).StartsWith("($($draft.year)-$($draft.term))-", [StringComparison]::Ordinal)) {
         throw '成绩草稿缺少有效的学年学期或完整教学班名称。请重新生成草稿。'
