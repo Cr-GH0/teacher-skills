@@ -51,7 +51,7 @@ function Get-JwglGradePlan {
             $savedValue = [string]$cell.xmcj
             $changed = !$savedValue
             if ($savedValue -and (ConvertTo-JwglScore $savedValue) -ne $value) {
-                throw '草稿与系统已录分数有冲突，停止操作。'
+                throw '本脚本不覆盖与草稿不同的已录分数，当前写入已停止。'
             }
             if ($Submit -and $changed) { throw '正式提交前须先保存草稿中的全部分项。' }
             $total += $value * $component.Weight / 100d

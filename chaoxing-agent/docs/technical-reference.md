@@ -8,13 +8,13 @@ Chaoxing Agent 把学习通/超星教师端、学生端与个人空间的操作�
 
 ## 可直接安装的教师 Skill
 
-[skills/chaoxing-teacher](../skills/chaoxing-teacher) 是不含宿主专用注册项的标准 Skill 目录。Windows 安装包已自带官方 Python 运行时；WorkBuddy、ZCode、Codex 或其他支持本地 Skill 的 Agent 宿主可载入同一份包，不需要另外注册服务、安装 Python、配置环境变量、指定 Cookie 文件或运行安装向导。
+[skills/chaoxing-teacher](../../skills/chaoxing-teacher) 是不含宿主专用注册项的标准 Skill 目录。Windows 安装包已自带官方 Python 运行时；WorkBuddy、ZCode、Codex 或其他支持本地 Skill 的 Agent 宿主可载入同一份包，不需要另外注册服务、安装 Python、配置环境变量、指定 Cookie 文件或运行安装向导。
 
 教师通过自然语言直接说明目的。未登录时，Agent 使用已有的可用凭据，缺项时在对话中询问，登录后自动继续原请求。
 
 Skill 自带当前 HTTP 运行时和离线 HTTP 组件，首次运行不下载或安装依赖。Agent 在内部把教师原话整理为领域、操作、对象和值，再由 Skill 在单一领域内返回 typed action 候选；目录排名只用于召回，不能直接授权执行，英文标识仅留在内部执行字段。学生端入口在 Skill 层拒绝。状态目录不可写时自动降级到宿主可写目录；账号会话相互隔离，并提供退出和并发保护。
 
-运行 `python scripts/build_teacher_skill.py` 会同步内置运行时并在 `dist` 只生成一份 `学习通教师版-版本号.zip`。同一份包用于所有支持标准 Skill 的宿主；构建器拒绝把 Cookie、确认记录、状态文件、MCP 服务或 `__pycache__` 装入发布包。
+运行 `python scripts/build_teacher_skill.py` 从仓库根目录的正式技能直接打包，在 `dist` 只生成一份 `学习通教师版-版本号.zip`。同一份包用于所有支持标准 Skill 的宿主；构建器拒绝把 Cookie、确认记录、状态文件、MCP 服务或 `__pycache__` 装入发布包。
 
 下文的 CLI 与服务接口是本仓库的开发、维护和其他集成路径，不是教师使用该 Skill 的前置步骤。
 

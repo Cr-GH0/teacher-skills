@@ -2,6 +2,10 @@ $ErrorActionPreference = "Stop"
 [Console]::InputEncoding = [System.Text.UTF8Encoding]::new($false)
 [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 
+if ($args.Count -gt 1 -and $args[0] -like "--account=*") {
+    if ($args[0] -cne "--account=$env:CHAOXING_EVAL_USERNAME") { throw "unexpected target" }
+    $args = @($args[1..($args.Count - 1)])
+}
 $operation = if ($args.Count -gt 0) { [string]$args[0] } else { "" }
 $arguments = if ($args.Count -gt 1) { @($args[1..($args.Count - 1)]) } else { @() }
 $statePath = Join-Path $PSScriptRoot ".eval-login.json"
@@ -49,7 +53,7 @@ switch ($operation) {
                 status = "login_required"
                 action = "session.check"
                 result = @{ logged_in = $false; reason = "no_saved_session" }
-                next_prompt = "请输入学习通账号。"
+                next_prompt = "使用教师已提供的登录信息，只询问缺项，登录后继续原请求。"
             }
         }
         break
@@ -62,7 +66,7 @@ switch ($operation) {
             Write-Result @{
                 status = "invalid_credentials"
                 invalid_field = "username"
-                next_prompt = "请输入学习通账号。"
+                next_prompt = "使用教师已提供的登录信息，只询问缺项，登录后继续原请求。"
             }
             break
         }

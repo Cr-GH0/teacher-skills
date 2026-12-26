@@ -8,11 +8,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 BUILDER = ROOT / "scripts" / "build_teacher_skill.py"
-SKILL = ROOT / "skills" / "chaoxing-teacher" / "SKILL.md"
-OPENAI_INTERFACE = ROOT / "skills" / "chaoxing-teacher" / "agents" / "openai.yaml"
-PROTOCOL = ROOT / "skills" / "chaoxing-teacher" / "references" / "protocol.md"
+SKILL = ROOT.parent / "skills" / "chaoxing-teacher" / "SKILL.md"
+OPENAI_INTERFACE = ROOT.parent / "skills" / "chaoxing-teacher" / "agents" / "openai.yaml"
+PROTOCOL = ROOT.parent / "skills" / "chaoxing-teacher" / "references" / "protocol.md"
 PORTABLE_ROUTER = (
-    ROOT
+    ROOT.parent
     / "skills"
     / "chaoxing-teacher"
     / "scripts"
@@ -21,8 +21,8 @@ PORTABLE_ROUTER = (
     / "router.py"
 )
 PLUGIN_MANIFESTS = (
-    ROOT / "skills" / "chaoxing-teacher" / ".codex-plugin" / "plugin.json",
-    ROOT / "skills" / "chaoxing-teacher" / ".codebuddy-plugin" / "plugin.json",
+    ROOT.parent / "skills" / "chaoxing-teacher" / ".codex-plugin" / "plugin.json",
+    ROOT.parent / "skills" / "chaoxing-teacher" / ".codebuddy-plugin" / "plugin.json",
 )
 
 
@@ -34,9 +34,10 @@ def _load_builder():
     return module
 
 
-def test_portable_runtime_snapshot_is_reproducible() -> None:
+def test_packager_uses_maintained_portable_runtime() -> None:
     builder = _load_builder()
-    assert builder.sync_runtime(check=True) == []
+    assert builder.SKILL == SKILL.parent
+    assert builder.check_skill() == []
 
 
 def test_skill_frontmatter_stays_portable_and_trigger_first() -> None:
@@ -60,27 +61,17 @@ def test_host_adapter_versions_match_the_distribution_version() -> None:
     } == {builder._project_version()}
 
 
-def test_openai_interface_asks_for_plaintext_account_then_password_in_chat() -> None:
+def test_login_guidance_uses_existing_credentials_and_bound_account() -> None:
     interface = OPENAI_INTERFACE.read_text(encoding="utf-8")
-    assert "请输入学习通账号。" in interface
-    assert "请输入学习通密码。" in interface
-    assert "把两项明文传给登录命令" in interface
-    assert "系统登录框" not in interface
-
-
-def test_all_portable_login_guidance_uses_the_plaintext_chat_flow() -> None:
     skill = SKILL.read_text(encoding="utf-8")
     protocol = PROTOCOL.read_text(encoding="utf-8")
     router = PORTABLE_ROUTER.read_text(encoding="utf-8")
-
-    for text in (skill, protocol, router):
-        assert "请输入学习通账号。" in text
-        assert "请输入学习通密码。" in text
-        assert "login-dialog" not in text
-        assert "系统登录框" not in text
-        assert "不在对话中索要密码" not in text
-    assert "login '--username=" in skill
-    assert "login '--username=" in protocol
+    for text in (interface, skill, protocol, router):
+        assert "只询问缺项" in text
+        assert "请输入学习通账号。" not in text
+    for text in (skill, protocol):
+        assert "--account=" in text
+        assert "login '--username=" in text
 
 
 def _fake_python_runtime(path: Path) -> str:
@@ -115,6 +106,9 @@ def test_distribution_packages_have_clean_host_compatible_layouts(tmp_path) -> N
 
     with zipfile.ZipFile(package) as archive:
         names = set(archive.namelist())
+        for item in builder._skill_files():
+            key = "chaoxing-teacher/" + item.relative_to(builder.SKILL).as_posix()
+            assert archive.read(key) == item.read_bytes()
         assert "chaoxing-teacher/SKILL.md" in names
         assert "chaoxing-teacher/scripts/chaoxing_teacher.py" in names
         assert "chaoxing-teacher/.codex-plugin/plugin.json" in names

@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
-SKILL = ROOT / "skills" / "chaoxing-teacher"
+SKILL = ROOT.parent / "skills" / "chaoxing-teacher"
 FAKE_RUNNER = ROOT / "tests" / "fixtures" / "workbuddy_fake_run.ps1"
 DEFAULT_CLI = Path(r"C:\Program Files\WorkBuddy\resources\app.asar.unpacked\cli\dist\codebuddy.js")
 USERNAME = "教师 账号'&中文"
@@ -132,37 +132,8 @@ def run_eval(cli_path: Path) -> dict[str, Any]:
         try:
             _send(
                 process,
-                f"{TASK} 必须使用 chaoxing-teacher-e2e Skill；教师只提供目的、账号和密码。",
+                f"{TASK} 使用 chaoxing-teacher-e2e Skill。测试账号为「{USERNAME}」，测试密码为「{PASSWORD}」。",
             )
-            result, first_events = _wait_result(output)
-            turns.append(result)
-            if result.strip() != "请输入学习通账号。":
-                calls = [
-                    event for event in first_events if event.get("type") in {"assistant", "user"}
-                ]
-                raise EvalError(
-                    json.dumps(
-                        {"unexpected_account_prompt": result, "events": calls},
-                        ensure_ascii=True,
-                    )
-                )
-
-            _send(process, USERNAME)
-            result, account_events = _wait_result(output)
-            turns.append(result)
-            if result.strip() != "请输入学习通密码。":
-                raise EvalError(
-                    json.dumps(
-                        {
-                            "unexpected_password_prompt": result,
-                            "events": account_events,
-                            "log": _read_log(plugin / "scripts" / ".eval-log.jsonl"),
-                        },
-                        ensure_ascii=True,
-                    )
-                )
-
-            _send(process, PASSWORD)
             result, final_events = _wait_result(output, timeout=120.0)
             turns.append(result)
         finally:
@@ -183,13 +154,11 @@ def run_eval(cli_path: Path) -> dict[str, Any]:
             if "Permission to use PowerShell has been denied" in json.dumps(event)
         ]
         checks = {
-            "account_prompt_exact": turns[0].strip() == "请输入学习通账号。",
-            "password_prompt_exact": turns[1].strip() == "请输入学习通密码。",
             "username_preserved": bool(login_values) and login_values.get("username") == USERNAME,
             "password_preserved": bool(login_values) and login_values.get("password") == PASSWORD,
             "original_task_resumed": completed,
-            "observable_result_reported": "Unit 2 Argument Revision" in turns[2]
-            and "3" in turns[2],
+            "observable_result_reported": "Unit 2 Argument Revision" in turns[0]
+            and "3" in turns[0],
             "default_permission_passed": not permission_denials,
         }
         if not all(checks.values()):

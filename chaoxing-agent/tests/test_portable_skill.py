@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-SKILL = ROOT / "skills" / "chaoxing-teacher"
+SKILL = ROOT.parent / "skills" / "chaoxing-teacher"
 RUNNER = SKILL / "scripts" / "chaoxing_teacher.py"
 INTENT_CASES = json.loads(
     (ROOT / "tests" / "fixtures" / "teacher_intent_cases.json").read_text(encoding="utf-8")
@@ -475,7 +475,7 @@ def test_new_install_reports_login_required_without_cookie_error() -> None:
         "status": "login_required",
         "action": "session.check",
         "result": {"logged_in": False, "reason": "no_saved_session"},
-        "next_prompt": "请输入学习通账号。",
+        "next_prompt": "使用教师已提供的登录信息，只询问缺项，登录后继续原请求。",
     }
 
 
@@ -506,7 +506,7 @@ def test_expired_saved_session_is_reported_as_login_required() -> None:
 
     assert result["status"] == "login_required"
     assert result["result"] == {"logged_in": False, "reason": "expired"}
-    assert result["next_prompt"] == "请输入学习通账号。"
+    assert result["next_prompt"] == "使用教师已提供的登录信息，只询问缺项，登录后继续原请求。"
     assert result["account"] == {"account_name": "教师一"}
 
 
@@ -815,3 +815,26 @@ def test_structured_intent_requires_a_domain_and_rejects_student_actions() -> No
     assert missing["status"] == "needs_domain"
     assert missing["domain_candidates"]
     assert blocked["status"] == "unknown_action"
+
+
+def test_semester_account_overrides_unrelated_active_session(tmp_path, monkeypatch):
+    runner = _load_runner()
+    workspace = tmp_path / "course"
+    workspace.mkdir()
+    monkeypatch.chdir(workspace)
+    source = tmp_path / "教务系统与学习通账号.txt"
+    source.write_text("教务系统\n账号：irrelevant\n\n学习通\n账号：target\n", encoding="utf-8")
+    data = tmp_path / "state"
+    other = runner._profile_id("other")
+    target = runner._profile_id("target")
+    runner._activate_profile(data, other, "other", "B")
+    assert runner._target_profile(data, None) is None
+    runner._activate_profile(data, target, "target", "A")
+    runner._activate_profile(data, other, "other", "B")
+    assert runner._target_profile(data, None) == target
+    assert runner._target_profile(data, "other") == other
+    runner._logout(data, target)
+    assert runner._active_profile_id(data) == other
+    source.write_text("学习通\n账号：\n", encoding="utf-8")
+    with pytest.raises(runner.RunnerError):
+        runner._target_profile(data, None)

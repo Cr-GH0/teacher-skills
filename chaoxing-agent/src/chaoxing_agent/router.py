@@ -409,7 +409,7 @@ def route_command(command: str) -> CommandPlan:
             confidence=0.99 if not missing else 0.88,
             missing_fields=missing,
             message=(
-                "请提供学习通账号和密码；CLI 会隐藏密码输入，MCP 也不会在结果中回显。"
+                "使用教师已提供的登录信息，只询问缺项，登录后继续原请求。"
                 if missing
                 else ""
             ),

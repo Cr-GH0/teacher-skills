@@ -1,3 +1,5 @@
+> 归档说明　合仓记录仅供追溯。现行打包器和测试直接读取仓库根目录 skills/chaoxing-teacher，保留正式技能的独立运行时。
+
 # 合并清单（MERGE-MANIFEST）
 
 拟定公开仓名：**teacher-skills**（可改，例如 `cr03-teacher-skills`；改名不影响内部布局）。

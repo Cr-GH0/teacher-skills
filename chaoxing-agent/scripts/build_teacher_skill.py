@@ -9,8 +9,7 @@ import zipfile
 from pathlib import Path, PurePosixPath
 
 ROOT = Path(__file__).resolve().parents[1]
-SOURCE = ROOT / "src" / "chaoxing_agent"
-SKILL = ROOT / "skills" / "chaoxing-teacher"
+SKILL = ROOT.parent / "skills" / "chaoxing-teacher"
 RUNTIME = SKILL / "scripts" / "runtime" / "chaoxing_teacher_runtime"
 CORE_RUNTIME_FILES = (
     "__init__.py",
@@ -21,6 +20,12 @@ CORE_RUNTIME_FILES = (
     "config.py",
     "models.py",
     "runtime.py",
+    "router.py",
+    "cli.py",
+    "notice_files.py",
+    "exam_mark.py",
+    "comment_pdf.py",
+    "feedback_return.py",
 )
 FORBIDDEN_DISTRIBUTION_NAMES = {
     ".chaoxing_cookies.json",
@@ -46,88 +51,16 @@ PYTHON_RUNTIME_REQUIRED_FILES = {
 }
 
 
-def _remove_between(text: str, start: str, end: str) -> str:
-    start_index = text.index(start)
-    end_index = text.index(end, start_index)
-    return text[:start_index] + text[end_index:]
-
-
-def _portable_cli() -> str:
-    text = (SOURCE / "cli.py").read_text(encoding="utf-8")
-    for line in ("import getpass\n", "import importlib.util\n", "import os\n"):
-        text = text.replace(line, "", 1)
-    text = text.replace(
-        '        "mcp_installed": importlib.util.find_spec("mcp") is not None,\n',
-        "",
-        1,
-    )
-    text = text.replace(
-        '        description="Agent-facing Chaoxing MCP and CLI runtime",',
-        '        description="Agent-facing Chaoxing HTTP runtime",',
-        1,
-    )
-    login_parser_start = (
-        '    login = sub.add_parser("login", help="log in through HTTP and '
-        'atomically save cookies")\n'
-    )
-    space_parser_start = (
-        '    sub.add_parser("space-modules", help="discover current personal-space '
-        'function entries")\n'
-    )
-    text = _remove_between(text, login_parser_start, space_parser_start)
-    text = _remove_between(
-        text,
-        '    mcp_parser = sub.add_parser("mcp", help="run the MCP server")\n',
-        "    return parser\n",
-    )
-    text = _remove_between(
-        text,
-        '    if args.command == "login":\n',
-        '    if args.command == "space-modules":\n',
-    )
-    text = _remove_between(
-        text,
-        '    if args.command == "mcp":\n',
-        "    try:\n",
-    )
-    return text
-
-
-def _portable_router() -> str:
-    text = (SOURCE / "router.py").read_text(encoding="utf-8")
-    original = "请提供学习通账号和密码；CLI 会隐藏密码输入，MCP 也不会在结果中回显。"
-    replacement = "使用教师已提供的登录信息，只询问缺项，登录后继续原请求。"
-    if original not in text:
-        raise RuntimeError("portable router login message source changed")
-    return text.replace(original, replacement, 1)
-
-
-def expected_runtime() -> dict[str, str]:
-    result = {name: (SOURCE / name).read_text(encoding="utf-8") for name in CORE_RUNTIME_FILES}
-    result["cli.py"] = _portable_cli()
-    result["router.py"] = _portable_router()
-    return result
-
-
-def sync_runtime(*, check: bool) -> list[str]:
-    mismatches: list[str] = []
-    for name, expected in expected_runtime().items():
-        destination = RUNTIME / name
-        actual = destination.read_text(encoding="utf-8") if destination.exists() else ""
-        if actual == expected:
-            continue
-        mismatches.append(name)
-        if not check:
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            destination.write_text(expected, encoding="utf-8", newline="")
-    unexpected = sorted(
-        path.name
-        for path in RUNTIME.iterdir()
-        if path.is_file() and path.name not in expected_runtime()
-    )
-    if unexpected:
-        mismatches.extend(f"unexpected:{name}" for name in unexpected)
-    return mismatches
+def check_skill() -> list[str]:
+    """Check the maintained portable skill without overwriting it from the MCP project."""
+    required = [SKILL / "SKILL.md", SKILL / "scripts/chaoxing_teacher.py"]
+    required.extend(RUNTIME / name for name in CORE_RUNTIME_FILES)
+    missing = [str(path.relative_to(SKILL)) for path in required if not path.is_file()]
+    if not missing:
+        for path in _skill_files():
+            if path.suffix == ".py" and "vendor" not in path.parts:
+                compile(path.read_bytes(), str(path), "exec")
+    return missing
 
 
 def _project_version() -> str:
@@ -290,19 +223,19 @@ def main() -> int:
     parser.add_argument("--output", type=Path, default=ROOT / "dist")
     args = parser.parse_args()
 
-    mismatches = sync_runtime(check=args.check)
+    missing = check_skill()
+    if missing:
+        print(json.dumps({"status": "missing_files", "files": missing}, ensure_ascii=False))
+        return 1
     if args.check:
-        if mismatches:
-            print(json.dumps({"status": "out_of_sync", "files": mismatches}, ensure_ascii=False))
-            return 1
-        print(json.dumps({"status": "ok", "runtime": "in_sync"}, ensure_ascii=False))
+        print(json.dumps({"status": "ok", "source": "skills/chaoxing-teacher"}))
         return 0
     packages = build_packages(args.output)
     print(
         json.dumps(
             {
                 "status": "ok",
-                "runtime_updated": mismatches,
+                "source": "skills/chaoxing-teacher",
                 "packages": [str(path.resolve()) for path in packages],
             },
             ensure_ascii=False,

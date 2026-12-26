@@ -271,6 +271,36 @@ def _profile_id(username: str) -> str:
     return hashlib.sha256(normalized.encode("utf-8")).hexdigest()[:24]
 
 
+def _semester_account() -> str | None:
+    """Resolve the semester identity without using a different saved login."""
+    for start in (Path.cwd(), Path(__file__).resolve().parent):
+        for root in (start, *start.parents):
+            source = root / "教务系统与学习通账号.txt"
+            if source.is_file():
+                in_section = False
+                with source.open(encoding="utf-8-sig") as stream:
+                    for line in stream:
+                        if line.strip() == "学习通":
+                            in_section = True
+                        elif in_section and line.strip():
+                            key, _, value = line.replace("：", ":", 1).partition(":")
+                            if key.strip() == "账号" and value.strip():
+                                return value.strip()
+                            break
+                raise RunnerError("学期文件缺少学习通账号，请核实目标账号。")
+            if (root / ".git").exists():
+                break
+    return None
+
+
+def _target_profile(data_dir: Path, account: str | None) -> str | None:
+    target = account if account is not None else _semester_account()
+    if target is None:
+        return _active_profile_id(data_dir)
+    profile = _profile_id(target)
+    return profile if _profile_dir(data_dir, profile).is_dir() else None
+
+
 def _active_profile_file(data_dir: Path) -> Path:
     return data_dir / "active-account.json"
 
@@ -1160,7 +1190,8 @@ def _logout(data_dir: Path, profile_id: str | None) -> dict[str, Any]:
         profile.rmdir()
     except OSError:
         pass
-    _active_profile_file(data_dir).unlink(missing_ok=True)
+    if _active_profile_id(data_dir) == profile_id:
+        _active_profile_file(data_dir).unlink(missing_ok=True)
     return {"status": "ok", "logged_out": True, "profile_id": profile_id}
 
 
@@ -1242,6 +1273,7 @@ async def _execute_action(context: dict[str, Any], payload: dict[str, Any]) -> d
 
 def _runner_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="chaoxing-teacher")
+    parser.add_argument("--account", help="指定本次操作的学习通账号")
     sub = parser.add_subparsers(dest="operation", required=True)
     sub.add_parser("doctor")
     sub.add_parser("session")
@@ -1336,10 +1368,13 @@ def main(argv: list[str] | None = None) -> int:
         else:
             data_dir = _writable_data_dir()
             with _data_lock(data_dir):
-                active_profile = _active_profile_id(data_dir)
+                active_profile = _target_profile(data_dir, args.account)
                 if args.operation == "login":
                     username = str(payload.get("username") or "").strip()
                     profile_id = _profile_id(username)
+                    expected = args.account if args.account is not None else _semester_account()
+                    if expected is not None and profile_id != _profile_id(expected):
+                        raise RunnerError("登录账号与本次目标不一致，请核实指定账号。")
                     context = _load_runtime(data_dir, profile_id)
                     result = asyncio.run(_login(context, payload))
                 elif args.operation == "logout":
