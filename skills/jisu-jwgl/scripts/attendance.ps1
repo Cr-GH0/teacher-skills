@@ -66,6 +66,7 @@ function Submit-JwglAttendance {
             throw '名单与 CSV 不匹配，或包含特殊点名、课堂表现、备注。'
         }
         $entry = $byNumber[[string]$row.xh]
+        [void]$byNumber.Remove([string]$row.xh)
         if (([string]$entry.姓名).Trim() -cne $row.xm) { throw '同一学号的姓名与学校名单不一致。' }
         $selection = @($Context.Types | Where-Object { $_.dmlbm -ceq $entry.状态 -or $_.dmlbmc -ceq $entry.状态 })
         if ($selection.Count -ne 1 -or !$selection[0].dmlbm) { throw '有学生的状态不在学校点名类别列表内。' }
@@ -91,15 +92,24 @@ function Submit-JwglAttendance {
         $response = Get-JwglJson '/jwglxt/jxdmgl/jsjxdm_tjDmxx.html?gnmkdm=N254350' $form $Context.View.Uri
         if ($response.status -ne 'success') { throw '学校未确认点名成功。' }
         $readback = Get-JwglJson $Context.Path $Context.Query $Context.View.Uri
-        if ($readback.Count -ne $expected.Count) { throw '读回人数不一致。' }
-        foreach ($row in $readback) {
-            $id = [string]$row.xh_id
-            if (!$row.jxdm_id -or !$expected.ContainsKey($id) -or [string]$row.dmlbm -cne $expected[$id]) {
-                throw '点名回读有重复、未知学生或状态不一致。'
-            }
-            [void]$expected.Remove($id)
-        }
-    } catch { throw '点名结果未能确认。请先用 attendance-roster 查询，再决定是否重试。' }
+    } catch { throw "点名结果未能确认。$($_.Exception.Message) 请先查询 attendance-roster 再决定是否重试。" }
+
+    # A record count alone cannot identify a duplicate hiding another student's absence.
+    $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    $problems = [Collections.Generic.List[string]]::new()
+    foreach ($row in $readback) {
+        $id = [string]$row.xh_id
+        if (!$seen.Add($id)) { $problems.Add("重复学生 $id"); continue }
+        if (!$expected.ContainsKey($id)) { $problems.Add("多出学生 $id"); continue }
+        if (!$row.jxdm_id) { $problems.Add("缺少点名记录标识 $id") }
+        if ([string]$row.dmlbm -cne $expected[$id]) { $problems.Add("状态不符 $id") }
+    }
+    foreach ($id in $expected.Keys) {
+        if (!$seen.Contains($id)) { $problems.Add("缺少学生 $id") }
+    }
+    if ($problems.Count) {
+        throw "点名结果未能确认。$($problems -join '、')。请先查询 attendance-roster 再决定是否重试。"
+    }
     $summary.result='verified'
     return [pscustomobject]$summary
 }

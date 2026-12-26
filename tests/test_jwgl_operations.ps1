@@ -83,11 +83,21 @@ try {
     $a=@{xh_id=1;dmlbm=1;jxdm_id=1}
     $b=@{xh_id=2;dmlbm=2;jxdm_id=2}
     $returned=@($b,$a)
+    $savedRecord = $ctx.Records[1]
+    $ctx.Records[1] = @{xh_id='2';xh='01';xm='A'}
+    Reject { Submit-JwglAttendance $ctx $csv T -Apply } '名单与 CSV 不匹配'
+    $ctx.Records[1] = $savedRecord
     Check ((Submit-JwglAttendance $ctx $csv T -Apply).result -eq 'verified') 'same day, unordered'
     $returned=@($a,$a)
-    Reject { Submit-JwglAttendance $ctx $csv T -Apply } '未能确认'
+    Reject { Submit-JwglAttendance $ctx $csv T -Apply } '重复学生 1.*缺少学生 2'
     $returned=@($a)
-    Reject { Submit-JwglAttendance $ctx $csv T -Apply } '未能确认'
+    Reject { Submit-JwglAttendance $ctx $csv T -Apply } '缺少学生 2'
+    $returned=@($a,$b,@{xh_id=3;dmlbm=1;jxdm_id=3})
+    Reject { Submit-JwglAttendance $ctx $csv T -Apply } '多出学生 3'
+    $returned=@($a,@{xh_id=2;dmlbm=1;jxdm_id=2})
+    Reject { Submit-JwglAttendance $ctx $csv T -Apply } '状态不符 2'
+    $returned=@($a,@{xh_id=2;dmlbm=2})
+    Reject { Submit-JwglAttendance $ctx $csv T -Apply } '缺少点名记录标识 2'
     $ctx.Session.rq=$today.AddDays(-1).ToString('yyyy-MM-dd')
     Reject { Submit-JwglAttendance $ctx $csv T } '截止日'
 
@@ -97,7 +107,10 @@ try {
         if ($script:venueReads % 2 -eq 0) { return ,@($script:record) }
         return ,@()
     }
-    function Invoke-JwglRequest { @{StatusCode=200;Content='<input id="syr" value="T"><input id="syrxm" value="T"><input id="cdyysqkz" value="0">成功'} }
+    function Invoke-JwglRequest {
+        param($url, $Body, $Referer, [switch]$Multipart)
+        if ($Multipart -and $script:receipt) { return @{StatusCode=200;Content=$script:receipt} }
+        @{StatusCode=200;Content='<input id="syr" value="T"><input id="syrxm" value="T"><input id="cdyysqkz" value="0">成功'} }
     function Get-JwglJson($path) { if ($path -match 'Fjsfbt') {return '0'}; return '1' }
     $filters=@{week=3;weekday=1;period=4;category='01';type='教学类';phone='000000';people='1'}
     $record=@{yyxx_id='new';cd_id='room1';cdmc='101';xqh_id='A';jyly='test';zcd=4;xqj=1;jcd=8}
@@ -109,6 +122,10 @@ try {
         Reject $book '无法确认最终状态'
         $record[$key]=$saved
     }
+    $receipt='{"message":"成功","yyxx_id":"other"}'
+    Reject $book '无法确认最终状态'
+    $receipt='{"message":"成功","yyxx_id":"new"}'
+    Check ((& $book).requestId -eq 'new') 'receipt matches readback'
     "JWGL operation checks passed: $checks"
 } finally {
     Pop-Location

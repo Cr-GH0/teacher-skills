@@ -66,6 +66,11 @@ def mark(client, scores=None, comments=None, **kwargs):
 @pytest.mark.parametrize("old,new", [
     ('name="answerId" value="100"', 'name="answerId" value="101"'),
     ('?id=100', '?id=101'),
+    ('?id=100', '?id=100&courseId=other'),
+    ('?id=100', '?id=100&classId=other'),
+    ('<form id="submitMarking" action="/submitmark?id=100">',
+     '<form id="submitMarking" action="/submitmark?id=100">'
+     '<input type="hidden" name="testPaperId" value="11">'),
     ('name="testPaperId" value="10"', 'name="testPaperId" value="21"'),
     ('name="score8"', 'name="score8" readonly'),
     ('name="score8"', 'name="score8" disabled'),
@@ -202,5 +207,16 @@ def test_different_answer_id_in_form_and_hidden_input_never_posts(client):
         '<input type="hidden" name="answerId"', '<input id="answerId" value="101"><input type="hidden" name="answerId"'
     )
     with pytest.raises(ChaoxingAPIError, match="answer ID"):
+        mark(client)
+    client._session.return_value.post.assert_not_called()
+
+
+def test_swapped_score_controls_never_post(client):
+    client._decode.return_value = (
+        PAGE.replace('name="score7"', 'name="scorex"')
+        .replace('name="score8" value=""', 'name="score7" value="5"')
+        .replace('name="scorex"', 'name="score8"')
+    )
+    with pytest.raises(ChaoxingAPIError, match="own question"):
         mark(client)
     client._session.return_value.post.assert_not_called()

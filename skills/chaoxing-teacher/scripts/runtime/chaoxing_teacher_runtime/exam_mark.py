@@ -164,6 +164,9 @@ def set_exam_scores(api, course: dict[str, Any], clazz: dict[str, Any], exam_que
     sheet = parse_exam_answer_sheet(html)
     by_index = _questions(sheet, answer_id, course, clazz, listing["exam"])
 
+    if any(not q.get("score_present") for q in by_index.values()):
+        raise ChaoxingAPIError("score control missing from its own question")
+
     parser = _FormParser("submitMarking")
     parser.feed(html)
     action = urljoin(MOOC2_BASE_URL, unescape(parser.action))
@@ -173,14 +176,20 @@ def set_exam_scores(api, course: dict[str, Any], clazz: dict[str, Any], exam_que
             or (target.scheme, target.netloc) != (base.scheme, base.netloc)):
         raise ChaoxingAPIError("exam marking form was not found on the page")
     fields = parser.fields
-    identities = [value for key, value in fields if key == "answerId"]
-    if "answerId" in parser.ids:
-        identities.append(parser.ids["answerId"])
-    for key, values in parse_qs(target.query, keep_blank_values=True).items():
-        if key in ("answerId", "id"):
-            identities.extend(values)
-    if any(value != answer_id for value in identities):
-        raise ChaoxingAPIError("form answer ID differs from selected submission")
+    # A dictionary of hidden inputs alone can hide conflicting duplicate fields.
+    identity = {"answerId": answer_id, "testPaperId": listing["exam"].get("exam_id"),
+                "courseId": course.get("course_id"), "classId": clazz.get("clazz_id"),
+                "paperId": sheet.get("paper_id")}
+    query = parse_qs(target.query, keep_blank_values=True)
+    for key, selected in identity.items():
+        values = [value for name, value in fields if name == key]
+        if key in parser.ids:
+            values.append(parser.ids[key])
+        values.extend(query.get(key, []))
+        if key == "answerId":
+            values.extend(query.get("id", []))
+        if len(set(values)) > 1 or (selected and any(v != str(selected) for v in values)):
+            raise ChaoxingAPIError(f"form answer ID or {key} differs from selected submission")
 
     counts = Counter(k for k, v in fields if k.startswith("score") and k[5:].isdigit())
     expected = {"score" + q["question_id"] for q in by_index.values()}

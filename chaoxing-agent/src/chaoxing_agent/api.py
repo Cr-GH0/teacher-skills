@@ -1754,6 +1754,21 @@ def parse_review_summary(html: str, max_chars: int = 4000) -> dict[str, Any]:
     }
 
 
+def _notice_field(value: Any, kind: type, key: str, errors: list[str]):
+    """Keep readable rows visible, but flag nonempty fields that cannot be preserved."""
+    if value in (None, ""):
+        return kind()
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except ValueError:
+            pass
+    if not isinstance(value, kind):
+        errors.append(key)
+        return kind()
+    return value
+
+
 def parse_notice_payload(payload: dict[str, Any]) -> tuple[list[dict[str, Any]], str]:
     notices_node = payload.get("notices")
     top_nodes = payload.get("topNotices")
@@ -1772,8 +1787,12 @@ def parse_notice_payload(payload: dict[str, Any]) -> tuple[list[dict[str, Any]],
         if not notice_id or notice_id in seen:
             continue
         seen.add(notice_id)
+        errors = []
+        attachments = _notice_field(raw.get("attachment"), list, "attachment", errors)
+        images = _notice_field(raw.get("img_data"), list, "img_data", errors)
         items.append(
             {
+                **({"unparsed_fields": errors} if errors else {}),
                 "notice_id": notice_id,
                 "uuid": str(raw.get("uuid") or ""),
                 "title": str(raw.get("title") or "").strip(),
@@ -1790,8 +1809,8 @@ def parse_notice_payload(payload: dict[str, Any]) -> tuple[list[dict[str, Any]],
                 "is_top": bool(raw.get("top")),
                 "send_tag": raw.get("sendTag"),
                 "source_url": str(raw.get("sourceUrl") or ""),
-                "attachments": _json_list(raw.get("attachment")),
-                "images": raw.get("img_data") if isinstance(raw.get("img_data"), list) else [],
+                "attachments": attachments,
+                "images": images,
                 "allow_comments": raw.get("allow_comments"),
                 "show_comments": raw.get("showComments"),
                 "show_read": (
@@ -1845,15 +1864,29 @@ def parse_notice_draft_payload(
         draft_uuid = str(raw.get("uuid") or "").strip()
         if not draft_id and not draft_uuid:
             continue
-        draft_params = _json_dict(raw.get("draftParamVo"))
-        extension = _json_dict(draft_params.get("noticeSubmeterExtend"))
-        send_time = raw.get("sendTime") or draft_params.get("sendTime")
-        try:
-            send_time = int(send_time) if send_time not in (None, "") else None
-        except (TypeError, ValueError):
-            send_time = None
+        errors = []
+        draft_params = _notice_field(raw.get("draftParamVo"), dict, "draftParamVo", errors)
+        extension = _notice_field(draft_params.get("noticeSubmeterExtend"), dict,
+                                  "noticeSubmeterExtend", errors)
+        attachments = _notice_field(raw.get("attachment"), list, "attachment", errors)
+        images = _notice_field(raw.get("content_imgs"), list, "content_imgs", errors)
+        receivers = _notice_field(raw.get("toreceiver"), list, "toreceiver", errors)
+        targets = _notice_field(draft_params.get("noticeTarget"), list, "noticeTarget", errors)
+        ordered = _notice_field(extension.get("orderlyReceive"), list, "orderlyReceive", errors)
+        times = set()
+        for value in (raw.get("sendTime"), draft_params.get("sendTime")):
+            if value in (None, "", 0, "0"):
+                continue
+            try:
+                times.add(_notice_timestamp(value))
+            except (ChaoxingAPIError, ValueError, OverflowError, OSError):
+                errors.append("sendTime")
+        if len(times) > 1:
+            errors.append("sendTime")
+        send_time = next(iter(times), None)
         items.append(
             {
+                **({"unparsed_fields": errors} if errors else {}),
                 "draft_id": draft_id,
                 "draft_uuid": draft_uuid,
                 "version": raw.get("version"),
@@ -1867,8 +1900,8 @@ def parse_notice_draft_payload(
                 "update_time": raw.get("updateTime"),
                 "send_time": send_time,
                 "is_scheduled": send_time is not None,
-                "recipients": _json_list(raw.get("toreceiver")),
-                "notice_target": _json_list(draft_params.get("noticeTarget")),
+                "recipients": receivers,
+                "notice_target": targets,
                 "notice_uuid": str(draft_params.get("uuid") or ""),
                 "notice_id": str(
                     raw.get("noticeIdCode")
@@ -1876,10 +1909,10 @@ def parse_notice_draft_payload(
                     or draft_params.get("noticeId")
                     or ""
                 ),
-                "attachments": _json_list(raw.get("attachment")),
-                "images": _json_list(raw.get("content_imgs")),
+                "attachments": attachments,
+                "images": images,
                 "allow_comments": extension.get("allowComments"),
-                "orderly_receive": _json_list(extension.get("orderlyReceive")),
+                "orderly_receive": ordered,
             }
         )
     return items, str(pages.get("lastValue") or ""), bool(pages.get("lastPage"))
@@ -1911,7 +1944,7 @@ def resolve_notice_draft(drafts: list[dict[str, Any]], query: str) -> dict[str, 
     raise ChaoxingAPIError(f"multiple notice draft matches: {candidates}")
 
 
-def parse_notice_send_time(value: Any) -> int:
+def _notice_timestamp(value: Any) -> int:
     if isinstance(value, bool) or value is None or str(value).strip() == "":
         raise ChaoxingAPIError("scheduled send time is required")
     timestamp: int
@@ -1932,6 +1965,11 @@ def parse_notice_send_time(value: Any) -> int:
         if parsed.tzinfo is None:
             parsed = parsed.replace(tzinfo=timezone(timedelta(hours=8)))
         timestamp = int(parsed.timestamp() * 1000)
+    return timestamp
+
+
+def parse_notice_send_time(value: Any) -> int:
+    timestamp = _notice_timestamp(value)
     if timestamp <= int(datetime.now(UTC).timestamp() * 1000) + 60_000:
         raise ChaoxingAPIError("scheduled send time must be at least one minute in the future")
     return timestamp
@@ -42623,11 +42661,13 @@ class ChaoxingAPI:
                 draft_query,
             )
 
+        if before and before.get("unparsed_fields"):
+            raise ChaoxingAPIError(f"无法核对原草稿字段 {before['unparsed_fields']}，未修改")
         if _expected_draft:
-            for key in ("draft_id", "version", "title", "content", "attachments",
+            for key in ("draft_id", "draft_uuid", "version", "title", "content", "attachments",
                         "images", "send_time", "recipients", "update_time"):
                 if before.get(key) != _expected_draft.get(key):
-                    raise ChaoxingAPIError("取消定时后草稿已变化，未写入后续编辑")
+                    raise ChaoxingAPIError("草稿已变化，未写入后续编辑")
         selectors = recipient_classes
         if selectors is None and before:
             selectors = [
@@ -42792,6 +42832,8 @@ class ChaoxingAPI:
         if not expected_id or (before and before.get("draft_id") != expected_id):
             raise ChaoxingAPIError("未能核对保存的草稿 ID")
         after = resolve_notice_draft(listing["drafts"], expected_id)
+        if after.get("unparsed_fields"):
+            raise ChaoxingAPIError(f"保存后未能核对草稿字段 {after['unparsed_fields']}")
         if (after.get("draft_id") != expected_id or after["title"] != title
                 or after["content"] != content):
             raise ChaoxingAPIError("草稿 ID、标题或正文回读不符")
@@ -42943,10 +42985,11 @@ class ChaoxingAPI:
         except (OSError, NoticeFileError, ChaoxingAPIError) as exc:
             raise ChaoxingAPIError(f"未安排发送，已上传文件或草稿可能保留：{exc}") from exc
 
+        scheduled_at = scheduled or int(datetime.now(UTC).timestamp() * 1000) + 130_000
         try:
             result = self.save_notice_draft(
                 course, clazz, title, content, draft_query=draft_id, expected_files=files,
-                scheduled_send_time=scheduled or int(datetime.now(UTC).timestamp()*1000)+130_000,
+                scheduled_send_time=scheduled_at,
                 **options,
             )
             draft_id = result["draft"]["draft_id"]
@@ -42959,8 +43002,11 @@ class ChaoxingAPI:
 
         verified = {}
         deadline = monotonic() + 300
+        # No delivery can be verified before the requested send time.
+        delay = max(0, scheduled_at / 1000 - datetime.now(UTC).timestamp())
         while monotonic() < deadline:
-            sleep(15)
+            sleep(delay)
+            delay = 15
             for recipient in recipients:
                 key = recipient["clazz_id"]
                 if key in verified:
@@ -42973,7 +43019,17 @@ class ChaoxingAPI:
                     ]
                     if len(matches) != 1:
                         continue
-                    verify_files(matches[0], files)
+                    item = matches[0]
+                    if item.get("unparsed_fields"):
+                        continue
+                    if item.get("send_time"):
+                        try:
+                            # Listings may have only whole-second precision.
+                            if _notice_timestamp(item["send_time"]) // 1000 < scheduled_at // 1000:
+                                continue
+                        except (ValueError, OverflowError, OSError):
+                            continue
+                    verify_files(item, files)
                 except (ChaoxingAPIError, NoticeFileError):
                     continue
                 verified[key] = matches[0]

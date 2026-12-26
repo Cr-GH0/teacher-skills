@@ -58,8 +58,16 @@ function Submit-JwglVenueBooking {
         if ($reply.StatusCode -ne 200 -or $reply.Content -notmatch '成功' -or $reply.Content -match '失败|不成功|未成功') {
             throw '学校未确认预约申请成功。'
         }
+        $receiptId = ''
+        if ($reply.Content.TrimStart().StartsWith('{')) {
+            $receipt = ConvertFrom-Json -InputObject $reply.Content -ErrorAction Stop
+            if ($receipt.success -eq $false) { throw '申请未获确认。' }
+            $receiptId = [string]$receipt.yyxx_id
+            if (!$receiptId) { $receiptId = [string]$receipt.data.yyxx_id }
+        }
         $again = Get-JwglRegisteredModule $Menus 'venue-bookings' $Year $TermCode @{} $User
         $new = @($again | Where-Object { $_.yyxx_id -and $_.yyxx_id -cnotin $known -and
+            (!$receiptId -or [string]$_.yyxx_id -ceq $receiptId) -and
             [string]$_.cd_id -ceq $RecordId -and [string]$_.xqh_id -ceq [string]$room.xqh_id -and
             [string]$_.zcd -ceq [string]$form['cdyyModel.zcd'] -and
             [string]$_.xqj -ceq [string]$form['cdyyModel.xqj'] -and

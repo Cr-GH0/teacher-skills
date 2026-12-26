@@ -44,7 +44,7 @@ PDF 返还时用作答 ID 指定 `submission`，按姓名、作答和文件摘�
 
 ## 课程通知附件
 
-- 普通草稿用 `notices.draft.save`。取消定时用原稿 ID 和 `clear_schedule`，若平台仍保留定时，原稿可能照常发送。即时发送选 `notices.send`，指定时间用 `notices.schedule` 和 `send_at`。两种发送方式都支持新建带附件的通知。在 `parameters` 中提供 `course`、`clazz`、`recipient_classes`、`title`、`content` 和 `attachment_files`。最后一项为本地文件绝对路径数组，单个 PDF 也使用数组。按教师指定范围核对所有收件班级。
+- 普通草稿用 `notices.draft.save`。取消定时用原稿 ID 和 `clear_schedule`，若平台仍保留定时，原稿可能照常发送。即时发送选 `notices.send`，指定时间用 `notices.schedule` 和 `send_at`。两种发送方式都支持新建带附件的通知。给已有草稿安排发送时，未指定 `recipient_classes` 会沿用原稿收件班级，`clazz` 只指定编辑入口。核对摘要中列出的实际收件班级。在 `parameters` 中提供 `course`、`clazz`、`recipient_classes`、`title`、`content` 和 `attachment_files`。最后一项为本地文件绝对路径数组，单个 PDF 也使用数组。按教师指定范围核对所有收件班级。
 - 核对发送授权、文件名、大小及收件班级。上传后文件可能留在个人云盘。附件校验失败不得改发纯文字或另行公开课程资料。
 - 技能先保存未定时草稿，核对附件与班级后再安排发送。若结果不确定，先检查草稿和各班通知，禁止自动重发。定时成功只表示已安排发送。即时发送按班级核对新增通知 ID 和附件，无法据此判断学生是否已读或下载。此功能尚待真实账号验证。
 

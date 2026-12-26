@@ -7323,7 +7323,7 @@ async def chaoxing_set_homework_score(
     clazz: str | None = None,
     confirmation_token: str | None = None,
 ) -> dict[str, Any]:
-    """Preview or confirm one score submission; first call always requires confirmation."""
+    """Use the action token for score submission. Reuse matching user authorization."""
     parameters = {
         "course": course,
         "homework": homework,

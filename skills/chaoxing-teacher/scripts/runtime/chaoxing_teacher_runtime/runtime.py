@@ -10,6 +10,7 @@ from .api import (
     ChaoxingAPIError,
     ChaoxingLoginVerificationRequired,
     resolve_class,
+    resolve_notice_draft,
 )
 from .approval import ConfirmationError, ConfirmationGate
 from .capabilities import ACTION_BY_NAME, capability_report
@@ -77,7 +78,7 @@ class ActionRuntime:
                 "message": spec.description,
             }
         if action in {"notices.send", "notices.schedule", "notices.draft.save"}:
-            if any(k in parameters for k in ("_notice_files", "_notice_paths", "attachments",
+            if any(k in parameters for k in ("_notice_files", "_notice_paths", "_draft_state", "attachments",
                                               "attachment", "attachment_file", "files",
                                               "file", "attr_file", "attachment_manifest")):
                 raise ActionRuntimeError("请使用 attachment_files 指定本地附件路径列表")
@@ -110,6 +111,25 @@ class ActionRuntime:
             try:
                 parameters["_notice_files"] = file_manifest(parameters["attachment_files"], stage)
             except (OSError, ValueError, RuntimeError) as exc:
+                raise ActionRuntimeError(str(exc)) from exc
+        if action == "notices.schedule" and parameters.get("draft"):
+            # Bind the existing draft and its effective audience to the one-time token.
+            try:
+                api = self._api()
+                course = api.get_course(self._required(parameters, "course"))
+                draft = resolve_notice_draft(api.list_notice_drafts(course)["drafts"],
+                                             self._required(parameters, "draft"))
+                if draft.get("unparsed_fields") or not draft.get("draft_id"):
+                    raise ActionRuntimeError("无法核对定时草稿身份或字段")
+                parameters["_draft_state"] = {k: v for k, v in draft.items() if k != "index"}
+                if "recipient_classes" not in parameters:
+                    recipients = [str(r["clazzId"]) for r in draft.get("recipients", [])
+                                  if isinstance(r, dict) and r.get("clazzId")
+                                  and str(r.get("type")) == "4"]
+                    if not recipients or len(recipients) != len(draft.get("recipients", [])):
+                        raise ActionRuntimeError("无法核对原稿收件班级")
+                    parameters["recipient_classes"] = recipients
+            except ChaoxingAPIError as exc:
                 raise ActionRuntimeError(str(exc)) from exc
         if spec.risk.requires_confirmation:
             summary = self._confirmation_summary(action, parameters)
@@ -3942,6 +3962,7 @@ class ActionRuntime:
             return api.save_notice_draft(
                 *args,
                 draft_query=str(parameters.get("draft") or "").strip(),
+                _expected_draft=parameters.get("_draft_state"),
                 scheduled_send_time=parameters.get("send_at") if action == "notices.schedule" else None,
                 clear_schedule=self._boolean(parameters.get("clear_schedule", False), "clear_schedule"),
                 **options,
