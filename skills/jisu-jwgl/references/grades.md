@@ -10,9 +10,11 @@
 0001,模拟学生,期末,92
 ```
 
+示例中的 `$year`、`$term`、`$course` 和 `$className` 分别取自本次任务的学年、学期、课程和教务教学班。
+
 ```powershell
 $jwgl = 'C:/Users/<你的用户名>/.codex/skills/jisu-jwgl/scripts/jwgl.ps1'
-& $jwgl grade-enter -Year 2026-2027 -Term 1 -Class '(2026-2027-1)-示例教学班' -InputFile 'D:/指定目录/成绩.csv' -DraftFile 'D:/指定目录/成绩草稿.json'
+& $jwgl grade-enter -Year $year -Term $term -Class $className -InputFile 'D:/指定目录/成绩.csv' -DraftFile 'D:/指定目录/成绩草稿.json'
 & $jwgl grade-save -DraftFile 'D:/指定目录/成绩草稿.json'
 & $jwgl grade-save -DraftFile 'D:/指定目录/成绩草稿.json' -Apply
 & $jwgl grade-submit -DraftFile 'D:/指定目录/成绩草稿.json'

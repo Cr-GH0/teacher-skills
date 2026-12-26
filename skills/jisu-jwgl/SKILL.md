@@ -7,14 +7,16 @@ description: 通过无浏览器的 HTTPS 命令行访问吉林外国语大学本
 
 使用 PowerShell 7 的 `scripts/jwgl.ps1` 直接向学校发送 HTTPS 请求。登录、查询、下载和成绩操作均使用命令行。技能使用命令进程内的独立会话。交互运行时在终端输入工号和密码，密码不回显。Agent 已有安全凭据时，传入 `PSCredential` 对象。学校返回验证码、额外认证或权限限制时，报告实际返回的状态。
 
+示例中的 `$year`、`$term`、`$course` 和 `$className` 分别取自本次任务的学年、学期、课程和教务教学班。
+
 ```powershell
 $jwgl = 'C:/Users/<你的用户名>/.codex/skills/jisu-jwgl/scripts/jwgl.ps1'
 & $jwgl status
-& $jwgl classes -Year 2026-2027 -Term 1 -Course '英语写作II'
-& $jwgl roster -Year 2026-2027 -Term 1 -Course '英语写作II' -Class '英德2501' -OutFile 'D:/指定目录/点名册_英德2501.csv'
-& $jwgl grade-status -Year 2026-2027 -Term 1 -Course '英语写作II'
-& $jwgl grade-check -Year 2026-2027 -Term 1 -Course '英语写作II' -Class '英德2501'
-& $jwgl grade-template -Year 2026-2027 -Term 1 -Course '英语写作II' -Class '英德2501' -OutFile 'D:/指定目录/成绩模板_英德2501.xlsx'
+& $jwgl classes -Year $year -Term $term -Course $course
+& $jwgl roster -Year $year -Term $term -Course $course -Class $className -OutFile 'D:/指定目录/点名册.csv'
+& $jwgl grade-status -Year $year -Term $term -Course $course
+& $jwgl grade-check -Year $year -Term $term -Course $course -Class $className
+& $jwgl grade-template -Year $year -Term $term -Course $course -Class $className -OutFile 'D:/指定目录/成绩模板.xlsx'
 ```
 
 - `status` 验证教师会话。 `classes` 返回课程、教学班、行政班组成、人数、上课时间和地点。

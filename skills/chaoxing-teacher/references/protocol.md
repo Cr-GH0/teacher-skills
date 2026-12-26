@@ -16,7 +16,7 @@
 
 ## 登录操作
 
-`session` 返回 `login_required` 时，宿主 Agent 先在聊天中询问“请输入学习通账号。”，收到回复后再询问“请输入学习通密码。”。教师直接以明文回复。拿到两项后，宿主立即运行：
+`session` 返回 `login_required` 时，先使用该账号已有的可用凭据，缺少哪一项才询问哪一项。取得所需信息后按下例登录。
 
 ```text
 <runner> login '--username=教师原样输入的账号' '--password=教师原样输入的密码' '--fid=-1'
