@@ -96,10 +96,7 @@ def _portable_cli() -> str:
 def _portable_router() -> str:
     text = (SOURCE / "router.py").read_text(encoding="utf-8")
     original = "请提供学习通账号和密码；CLI 会隐藏密码输入，MCP 也不会在结果中回显。"
-    replacement = (
-        "当前未登录；请先询问‘请输入学习通账号。’，收到后再询问"
-        "‘请输入学习通密码。’，然后直接登录并继续原请求。"
-    )
+    replacement = "使用教师已提供的登录信息，只询问缺项，登录后继续原请求。"
     if original not in text:
         raise RuntimeError("portable router login message source changed")
     return text.replace(original, replacement, 1)

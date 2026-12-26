@@ -1112,7 +1112,7 @@ async def _session(context: dict[str, Any]) -> dict[str, Any]:
             "status": "login_required",
             "action": "session.check",
             "result": {"logged_in": False, "reason": "no_saved_session"},
-            "next_prompt": "请输入学习通账号。",
+            "next_prompt": "使用教师已提供的登录信息，只询问缺项，登录后继续原请求。",
         }
     result = await context["runtime"].execute("session.check")
     session_payload = result.get("result", {})
@@ -1122,7 +1122,7 @@ async def _session(context: dict[str, Any]) -> dict[str, Any]:
                 "status": "login_required",
                 "action": "session.check",
                 "result": session_payload,
-                "next_prompt": "请输入学习通账号。",
+                "next_prompt": "使用教师已提供的登录信息，只询问缺项，登录后继续原请求。",
             },
             context,
         )
@@ -1144,7 +1144,7 @@ async def _login_requirement(context: dict[str, Any]) -> dict[str, Any] | None:
             "status": "login_required",
             "action": "session.check",
             "result": session_payload,
-            "next_prompt": "请输入学习通账号。",
+            "next_prompt": "使用教师已提供的登录信息，只询问缺项，登录后继续原请求。",
         },
         context,
     )
@@ -1350,7 +1350,7 @@ def main(argv: list[str] | None = None) -> int:
                             "status": "login_required",
                             "action": "session.check",
                             "result": {"logged_in": False, "reason": "no_saved_session"},
-                            "next_prompt": "请输入学习通账号。",
+                            "next_prompt": "使用教师已提供的登录信息，只询问缺项，登录后继续原请求。",
                         }
                     else:
                         context = _load_runtime(data_dir, active_profile)
@@ -1360,7 +1360,7 @@ def main(argv: list[str] | None = None) -> int:
                         "status": "login_required",
                         "action": "session.check",
                         "result": {"logged_in": False, "reason": "no_saved_session"},
-                        "next_prompt": "请输入学习通账号。",
+                        "next_prompt": "使用教师已提供的登录信息，只询问缺项，登录后继续原请求。",
                     }
                 else:
                     context = _load_runtime(data_dir, active_profile)

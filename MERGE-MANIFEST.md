@@ -16,11 +16,11 @@
 ## 版本取舍（已定）
 
 - chaoxing-agent 打包的旧版技能（118 个文件）整体丢弃：与独立仓 118 个同名文件一一对应，其中 115 个内容相同，只有 SKILL.md、scripts/run.ps1、runtime.py 三个文件是独立仓更新，且独立仓另多出 comment_pdf.py、exam_mark.py、feedback_return.py 三个新运行时模块和一个 .gitignore。详见上级目录 `inventory.md`。
-- 独立仓的源必须取 GitHub 版本：本地已安装副本缺少上述 3 个新模块，且行尾与若干文件大小与 GitHub 版不一致，不能作为合并源。
+- 本次合并采用 GitHub 版本：当时本地已安装副本缺少上述 3 个新模块，且行尾与若干文件大小与 GitHub 版不一致。
 
-## 公开前处理项（推送前必须做）
+## 首次公开前的处理记录
 
-1. jisu-jwgl 三处示例命令中的本机 Windows 用户目录路径（含本机账号名）改为占位符：`SKILL.md`、`references/grades.md`、`references/modules.md`。
+1. jisu-jwgl 三处示例命令中的本机 Windows 用户目录路径（含本机账号名）已改为占位符：`SKILL.md`、`references/grades.md`、`references/modules.md`。
 2. `chaoxing-agent/scripts/build_teacher_skill.py`：改为把运行时同步到 `skills/chaoxing-teacher/`，或退役并在 README 注明技能来源以独立仓为准。
 3. `chaoxing-agent/tests/test_teacher_skill_distribution.py`、`test_portable_skill.py`：查找技能的旧路径要改为公开仓根下的 `skills/chaoxing-teacher/`。
 4. 复核一遍根 .gitignore 已覆盖 cookie/会话/确认/状态文件，避免把本机运行时数据带入首个提交。

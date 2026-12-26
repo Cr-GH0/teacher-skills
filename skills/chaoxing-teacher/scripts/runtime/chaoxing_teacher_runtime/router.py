@@ -409,7 +409,7 @@ def route_command(command: str) -> CommandPlan:
             confidence=0.99 if not missing else 0.88,
             missing_fields=missing,
             message=(
-                "当前未登录；请先询问‘请输入学习通账号。’，收到后再询问‘请输入学习通密码。’，然后直接登录并继续原请求。"
+                "使用教师已提供的登录信息，只询问缺项，登录后继续原请求。"
                 if missing
                 else ""
             ),

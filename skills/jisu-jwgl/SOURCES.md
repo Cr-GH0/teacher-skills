@@ -4,7 +4,7 @@
 
 填充状态：已填充（2026-11-28 17:35 重试运行）。18 个文件全部取自 GitHub 仓库 `Cr-GH0/jisu-jwgl`，逐个用 git blob SHA-1 与连接器返回的仓库 SHA 核对通过。
 
-公开前处理：`SKILL.md`、`references/grades.md`、`references/modules.md` 三处示例命令中的本机 Windows 用户目录路径要先改为占位符（见根目录 MERGE-MANIFEST.md）。**已处理**：三处各 1 处替换，本机用户目录路径 → `C:/Users/<你的用户名>`，按字节级替换完成（保留原文件 CRLF 行尾；替换后反向还原可逐字节复原仓库 blob SHA，已核对）。替换记录见上级目录 `work/placeholder-replacements.json`（该记录含原始路径原文，仅存本地工作区，不进公开树）。
+公开前处理记录：`SKILL.md`、`references/grades.md`、`references/modules.md` 三处示例命令中的本机 Windows 用户目录路径当时已改为占位符（见根目录 MERGE-MANIFEST.md）。**已处理**：三处各 1 处替换，本机用户目录路径 → `C:/Users/<你的用户名>`，按字节级替换完成（保留原文件 CRLF 行尾；替换后反向还原可逐字节复原仓库 blob SHA，已核对）。替换记录见上级目录 `work/placeholder-replacements.json`（该记录含原始路径原文，当时未纳入公开树）。
 
 | 目标文件 | 字节（GitHub） |
 |---|---|
