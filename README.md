@@ -5,7 +5,7 @@
 - [试卷排版与打印](skills/exam-paper-layout/SKILL.md) — 适用于各课程的笔试、口试、卷头页脚检查和 JIS B4 双面编排，附本地打印脚本。
 - `skills/chaoxing-teacher/` — 学习通（超星）教师端技能：课程、班级、作业批阅、考试、题库、成绩等教师操作的命令行技能。来源为独立仓 `chaoxing-teacher` 的最新版；旧仓 `chaoxing-agent` 里打包的同名技能是旧版本，合并时已丢弃，不再重复保留。
 - `skills/jisu-jwgl/` — 吉林外国语大学本科教务系统（正方）教师端技能：教学班查询、点名册下载、成绩比例与成绩录入等，PowerShell 7 实现。
-- `chaoxing-agent/` — 学习通操作的 CLI / MCP 本体（`src/chaoxing_agent/`，含 MCP server）、测试、文档和构建脚本。运行时为纯 HTTP，不启动浏览器；发布、发送、成绩提交、权限变更、删除类操作执行前需要动作级确认。
+- `chaoxing-agent/` — 学习通操作的 CLI / MCP 本体（`src/chaoxing_agent/`，含 MCP server）、测试、文档和构建脚本。运行时为纯 HTTP，不启动浏览器；发布、发送、成绩提交、权限变更及删除使用动作绑定令牌。已有授权与操作匹配时直接执行，不重复询问。
 
 ## 使用前提
 
