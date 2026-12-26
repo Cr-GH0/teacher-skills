@@ -1,4 +1,4 @@
-# 账号运行时数据：永不入库（沿用 chaoxing-agent 的项目规则）
+# 账号运行时数据
 *cookies*.json
 *session*.json
 *confirmations*.json

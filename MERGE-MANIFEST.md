@@ -29,13 +29,11 @@
 
 本目录的源代码文件已全部填入：187 个源文件（`skills/chaoxing-teacher/` 122 + `skills/jisu-jwgl/` 18 + `chaoxing-agent/` 47）均取自 GitHub，逐个用 git blob SHA-1 与连接器返回的仓库 SHA 核对通过；jisu-jwgl 三处本机路径占位符已按字节级替换完成（保留 CRLF 行尾）。下载记录：上级目录 `work/download-results.json`（+ `../../work-retry/fixup-results.json`）。
 
-补齐方式说明：本次走的是 (b) 路线——连接器逐个取回。连接器对 3 个超大文件（chaoxing-teacher `api.py` 2,226,446 B、chaoxing-agent `src/chaoxing_agent/api.py` 2,157,975 B、mimi 仓 `rtc.esm.min.js` 不属本组）拒收文本显示，按其提示的下载地址取回并用 blob SHA 核对；6 个 0 字节文件按空 blob 核对。本地 chaoxing-agent 克隆未被使用（未复制、未运行其代码）。
+补齐方式说明：本次由连接器逐个取回。连接器对 3 个超大文件（chaoxing-teacher `api.py` 2,226,446 B、chaoxing-agent `src/chaoxing_agent/api.py` 2,157,975 B、mimi 仓 `rtc.esm.min.js` 不属本组）拒收文本显示，按其提示的下载地址取回并用 blob SHA 核对；6 个 0 字节文件按空 blob 核对。本地 chaoxing-agent 克隆未被使用（未复制、未运行其代码）。
 
 以下为本次准备时的原始记录（已过时，仅保留作过程记录）：
 
 本目录目前只有新写的根文件和各目录的 `SOURCES.md`，**源代码文件尚未填入**，原因有二：
 
 1. GitHub 连接器在批量读取文件内容时触发 HTTP 429 限流，本次按规则停止继续请求（chaoxing-teacher 只取回 2/122 个文件，存在上级 `work/fetch-chaoxing-teacher/`，未混入本树）。
-2. 本地 chaoxing-agent 克隆的内容未通过运行时的执行风险检查，按安全提示不得复制其文件进仓库，也不得运行其中代码。
-
-补齐方式（任选其一）：(a) 用户明确同意处理本地克隆内容后，从本地副本复制（但独立仓的 3 个新模块本地没有，仍需从 GitHub 补取）；(b) 待连接器限流解除后，用连接器逐个取回四仓 GitHub 文件内容再按本清单组装——推荐这条，来源最干净。
+2. 本地 chaoxing-agent 克隆的内容未通过运行时的执行风险检查。

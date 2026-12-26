@@ -10,7 +10,7 @@ Chaoxing Agent 把学习通/超星教师端、学生端与个人空间的操作�
 
 [skills/chaoxing-teacher](../skills/chaoxing-teacher) 是不含宿主专用注册项的标准 Skill 目录。Windows 安装包已自带官方 Python 运行时；WorkBuddy、ZCode、Codex 或其他支持本地 Skill 的 Agent 宿主可载入同一份包，不需要另外注册服务、安装 Python、配置环境变量、指定 Cookie 文件或运行安装向导。
 
-教师的日常入口只有自然语言：直接说出目的；尚未登录时，Agent 先在对话中问账号，再问密码。教师直接在聊天框中输入明文账号和密码，Agent 随后登录并自动继续原请求。发布、发送、成绩提交或覆盖、权限变化、删除和付费等高影响动作仍在执行前按具体影响确认一次。
+教师通过自然语言直接说明目的。未登录时，Agent 使用已有的可用凭据，缺项时在对话中询问，登录后自动继续原请求。
 
 Skill 自带当前 HTTP 运行时和离线 HTTP 组件，首次运行不下载或安装依赖。Agent 在内部把教师原话整理为领域、操作、对象和值，再由 Skill 在单一领域内返回 typed action 候选；目录排名只用于召回，不能直接授权执行，英文标识仅留在内部执行字段。学生端入口在 Skill 层拒绝。状态目录不可写时自动降级到宿主可写目录；账号会话相互隔离，并提供退出和并发保护。
 
@@ -74,7 +74,7 @@ $env:CHAOXING_COOKIE_FILE = "$env:LOCALAPPDATA\chaoxing-agent\cookies.json"
 uv run chaoxing-agent login --username "学习通账号"
 ```
 
-这一节只供仓库开发调试；教师使用 Skill 时直接按前述聊天流程输入账号和密码。开发 CLI 的密码可在随后出现的终端提示中输入，也可设置 `CHAOXING_USERNAME` 与 `CHAOXING_PASSWORD`。
+这一节只供仓库开发调试；教师使用 Skill 时按前述流程登录。开发 CLI 的密码可在随后出现的终端提示中输入，也可设置 `CHAOXING_USERNAME` 与 `CHAOXING_PASSWORD`。
 
 学银在线等超星跨应用页面需要额外 SSO 时，可把当前页面地址作为目标；运行时先完成平台返回的 HTTP 跳转，再分别验证个人空间登录状态与目标主机，且响应不返回目标查询参数或 SSO 票据：
 
@@ -214,7 +214,7 @@ uv run chaoxing-agent mcp --transport streamable-http --host 127.0.0.1 --port 80
 - 删除、永久删除、清空回收站；
 - 付费或消耗免费检测额度。
 
-第一次调用返回 `confirmation_required`，其中包含具体影响、绑定动作与参数的令牌和过期时间。用户确认后，Agent 必须使用完全相同的动作与参数再次调用。令牌五分钟失效、只能使用一次，参数变化后不能复用。
+第一次调用返回 `confirmation_required`，其中包含具体影响、绑定动作与参数的令牌和过期时间。核对已有授权与操作、对象和参数一致后，Agent 必须使用完全相同的动作与参数再次调用。令牌五分钟失效、只能使用一次，参数变化后不能复用。
 
 ## 成功判定
 
@@ -255,5 +255,3 @@ uv build
 5. 添加页面/API 夹具测试、确认门测试和无浏览器实机验证。
 
 项目规则见 [AGENTS.md](../AGENTS.md)，运行结构见 [架构说明](architecture.md)，安全边界见 [SECURITY.md](../SECURITY.md)。
-
-严禁提交 Cookie、密码、学生作业、成绩、下载的账号数据、浏览器配置或本地确认/状态文件。

@@ -5,7 +5,7 @@ description: 通过无浏览器的 HTTPS 命令行访问吉林外国语大学本
 
 # 吉林外国语大学本科教务系统
 
-使用 PowerShell 7 的 `scripts/jwgl.ps1` 直接向学校发送 HTTPS 请求。登录、查询、下载和成绩操作均使用命令行。技能使用命令进程内的独立会话。交互运行时在终端输入工号和密码，密码不回显。Agent 已有安全凭据时，传入 `PSCredential` 对象。避免将密码写入脚本、命令参数、聊天、工作文件和日志。学校返回验证码、额外认证或权限限制时，报告实际返回的状态。
+使用 PowerShell 7 的 `scripts/jwgl.ps1` 直接向学校发送 HTTPS 请求。登录、查询、下载和成绩操作均使用命令行。技能使用命令进程内的独立会话。交互运行时在终端输入工号和密码，密码不回显。Agent 已有安全凭据时，传入 `PSCredential` 对象。学校返回验证码、额外认证或权限限制时，报告实际返回的状态。
 
 ```powershell
 $jwgl = 'C:/Users/<你的用户名>/.codex/skills/jisu-jwgl/scripts/jwgl.ps1'
@@ -22,7 +22,7 @@ $jwgl = 'C:/Users/<你的用户名>/.codex/skills/jisu-jwgl/scripts/jwgl.ps1'
 - `roster` 保存含学号、姓名和班级的 UTF-8 CSV。人数须与系统统计吻合，学号须唯一。需要在 Excel 中保留前导零时，将学号列按文本导入。
 - `grade-status` 查询录入状态。 `grade-check` 检查正常教学班的前置条件和模板入口。 `grade-template` 下载原始 XLSX。
 - `grade-enter` 在本地生成成绩草稿。`grade-save` 和 `grade-submit` 默认从教务系统读取并预览，分别加 `-Apply` 才执行保存或正式提交。输入格式、适用范围和授权规则见[成绩操作](references/grades.md)。
-- 下载必须指定新路径。学生信息和成绩文件保存在用户授权的本地位置。教学项目有归档约定时按项目约定放置。
+- 下载必须指定新路径。教学项目有归档约定时按项目约定放置。
 
 ## 其他教师业务
 

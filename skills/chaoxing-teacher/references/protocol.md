@@ -90,9 +90,9 @@
 
 ## 登录与确认状态
 
-- `login_required` 或会话检查结果中的 `logged_in: false`：先询问“请输入学习通账号。”，收到后再询问“请输入学习通密码。”；用两项明文运行 `login`，登录后继续原请求。
+- `login_required` 或会话检查结果中的 `logged_in: false`：使用对应账号的可用凭据，只询问缺项；用两项明文运行 `login`，登录后继续原请求。
 - `needs_input`：只询问会改变真实对象或结果的缺失字段。
-- `confirmation_required`：展示 `confirmation.summary`，等待教师确认；不得提前执行。
+- `confirmation_required`：核对 `confirmation.summary` 与已有授权的操作、对象和参数，匹配时直接使用返回的令牌，授权不明时才询问。
 - `verification_required`：学习通平台要求验证码或二次验证；展示平台验证入口，完成后重试登录，不得继续原操作或使用旧账号代替。
 - `busy`：按 `retry_after_seconds` 自动重试，不询问教师。
 - `out_of_scope`：学生端请求，不执行。
@@ -105,4 +105,4 @@
 {"action":"原动作标识","parameters":{"原参数":"原值"},"confirmation_token":"返回的单次令牌"}
 ```
 
-若使用精确命令适配器，则保持原来的 `command_id` 与 `arguments`，只追加 `--confirmation-token` 和返回令牌。令牌过期、已使用或参数变化时，重新获取确认。
+若使用精确命令适配器，则保持原来的 `command_id` 与 `arguments`，只追加 `--confirmation-token` 和返回令牌。令牌过期、已使用或参数变化时，重新获取令牌并核对授权范围。

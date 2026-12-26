@@ -35,7 +35,7 @@
                      │                         │
                      │                confirmation_required
                      │                         │
-                     │              用户确认后同参再次调用
+                     │              授权匹配后同参再次调用
                      └────────────┬────────────┘
                                   ↓
                        ChaoxingAPI / requests
